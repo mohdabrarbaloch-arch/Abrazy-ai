@@ -10,7 +10,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_optional_user
+from app.api.access import agent_visible_to
+from app.api.deps import get_current_user
 from app.core.db import async_session_maker, get_db
 from app.core.security import create_access_token
 from app.models import Agent, Conversation, Message as DBMessage, Task, User, MemoryNode, MemoryLink
@@ -23,6 +24,8 @@ import re
 import logging
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+MAX_MESSAGE_CHARS = 20_000
 
 
 def _detect_user_tool_intent(text: str) -> tuple[str, dict] | None:
@@ -148,11 +151,15 @@ async def cancel_task(task_id: str, user: User = Depends(get_current_user), db: 
 
 # --- Chat: talk to an agent or multi-agent group (SSE streaming with Social Brain Model) ---
 @router.post("/chat/stream")
-async def chat_stream(body: dict, user: User | None = Depends(get_optional_user), db: AsyncSession = Depends(get_db)):
+async def chat_stream(body: dict, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     conversation_id = body.get("conversation_id")
     agent_id = body.get("agent_id")
-    agent_name = body.get("agent_name", "")
+    agent_name = (body.get("agent_name") or "")[:255]
     message = body.get("message", "")
+    if not isinstance(message, str) or not message.strip():
+        raise HTTPException(status_code=422, detail="Message cannot be empty")
+    if len(message) > MAX_MESSAGE_CHARS:
+        raise HTTPException(status_code=413, detail=f"Message is longer than {MAX_MESSAGE_CHARS} characters")
     model = body.get("model") or "openai/gpt-oss-120b"
     if model in ("llama-3.3-70b-versatile", "gemma3:4b"):
         model = "openai/gpt-oss-120b"
@@ -162,10 +169,13 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
     conv: Conversation | None = None
     if conversation_id:
         conv = (await db.execute(select(Conversation).where(Conversation.id == conversation_id))).scalar_one_or_none()
+        if conv is not None and conv.user_id != user.id:
+            # Someone else's conversation: behave exactly like a missing one.
+            raise HTTPException(status_code=404, detail="Conversation not found")
         if not conv:
             conv = Conversation(
                 id=conversation_id,
-                user_id=user.id if user else None,
+                user_id=user.id,
                 title=agent_name or "Chat",
                 is_group=False,
                 agent_id=agent_id,
@@ -177,8 +187,8 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
         user_msg = DBMessage(
             conversation_id=conversation_id,
             sender_type="user",
-            sender_id=user.id if user else "user",
-            sender_name=user.full_name if (user and user.full_name) else "You",
+            sender_id=user.id,
+            sender_name=user.full_name or "You",
             content=message,
         )
         db.add(user_msg)
@@ -188,7 +198,9 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
     # 1. Social Perception & Living Memory Injection
     mem_context_lines: list[str] = []
     try:
-        mem_rows = (await db.execute(select(MemoryNode).order_by(MemoryNode.created_at.desc()).limit(6))).scalars().all()
+        mem_rows = (await db.execute(
+            select(MemoryNode).where(MemoryNode.user_id == user.id).order_by(MemoryNode.created_at.desc()).limit(6)
+        )).scalars().all()
         for m in mem_rows:
             mem_context_lines.append(f"• [{m.category}] {m.title}: {m.content or ''}")
     except Exception as e:
@@ -217,13 +229,13 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
             logging.getLogger("api").debug("Failed loading past history: %s", e)
 
     # Helper for auto-extracting & learning new memory nodes
-    async def _auto_learn_memory(user_prompt: str, agent_output: str, user_ref_id: str | None):
+    async def _auto_learn_memory(user_prompt: str, agent_output: str, user_ref_id: str):
         if len(user_prompt.strip()) > 3 and len(agent_output.strip()) > 10:
             try:
                 async with async_session_maker() as m_db:
                     clean_title = user_prompt.strip()[:50]
                     new_mem = MemoryNode(
-                        user_id=user_ref_id or "system",
+                        user_id=user_ref_id,
                         title=clean_title,
                         category="Conversations",
                         color="#00D35A",
@@ -234,7 +246,10 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
                     await m_db.flush()
 
                     last_node = (await m_db.execute(
-                        select(MemoryNode).where(MemoryNode.id != new_mem.id).order_by(MemoryNode.created_at.desc()).limit(1)
+                        select(MemoryNode)
+                        .where(MemoryNode.id != new_mem.id, MemoryNode.user_id == user_ref_id)
+                        .order_by(MemoryNode.created_at.desc())
+                        .limit(1)
                     )).scalar_one_or_none()
                     if last_node:
                         link = MemoryLink(
@@ -255,12 +270,16 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
         member_ids = conv.member_agent_ids or []
         group_agents: list[Agent] = []
         if member_ids:
-            agent_rows = (await db.execute(select(Agent).where(Agent.id.in_(member_ids)))).scalars().all()
+            agent_rows = (await db.execute(
+                select(Agent).where(Agent.id.in_(member_ids), agent_visible_to(user))
+            )).scalars().all()
             agent_map = {a.id: a for a in agent_rows}
             group_agents = [agent_map[mid] for mid in member_ids if mid in agent_map]
 
         if not group_agents:
-            group_agents = (await db.execute(select(Agent).order_by(Agent.is_official.desc()).limit(3))).scalars().all()
+            group_agents = (await db.execute(
+                select(Agent).where(agent_visible_to(None)).order_by(Agent.is_official.desc()).limit(3)
+            )).scalars().all()
 
         async def gen_group():
             collaborative_context: list[str] = []
@@ -295,7 +314,7 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
                     if user_tool:
                         t_name, t_args = user_tool
                         yield f"data: {json.dumps({'type': 'tool_start', 'tool': t_name, 'args': t_args, 'agent_id': grp_agent.id, 'agent_name': agent_display, 'avatar': agent_avatar})}\n\n"
-                        t_res, t_art = await _execute_tool_call(t_name, t_args, user.id if user else "user", db)
+                        t_res, t_art = await _execute_tool_call(t_name, t_args, user.id, db)
                         if t_art:
                             agent_artifacts.append(t_art)
                             yield f"data: {json.dumps({'type': 'artifact', 'artifact': t_art, 'agent_id': grp_agent.id, 'agent_name': agent_display})}\n\n"
@@ -329,7 +348,7 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
                         t_name = t_call["name"]
                         t_args = t_call["args"]
                         yield f"data: {json.dumps({'type': 'tool_start', 'tool': t_name, 'args': t_args, 'agent_id': grp_agent.id, 'agent_name': agent_display, 'avatar': agent_avatar})}\n\n"
-                        t_res, t_art = await _execute_tool_call(t_name, t_args, user.id if user else "user", db)
+                        t_res, t_art = await _execute_tool_call(t_name, t_args, user.id, db)
                         if t_art:
                             agent_artifacts.append(t_art)
                             yield f"data: {json.dumps({'type': 'artifact', 'artifact': t_art, 'agent_id': grp_agent.id, 'agent_name': agent_display})}\n\n"
@@ -373,19 +392,28 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
             # Auto-save memory node from squad discussion
             if collaborative_context:
                 squad_summary = " ".join([c[:100] for c in collaborative_context])
-                await _auto_learn_memory(message, squad_summary, user.id if user else None)
+                await _auto_learn_memory(message, squad_summary, user.id)
 
             yield f"data: {json.dumps({'done': True})}\n\n"
 
         return StreamingResponse(gen_group(), media_type="text/event-stream")
 
     # 1-on-1 Chat Mode
+    # Pick the agent: the conversation's own agent first, then the requested id,
+    # then an exact (case-insensitive) name match. Only agents this user may see.
     agent = None
-    if agent_id:
-        conditions = [Agent.id == agent_id]
-        if agent_name:
-            conditions.append(Agent.name.ilike(f"%{agent_name}%"))
-        agent = (await db.execute(select(Agent).where(or_(*conditions)).limit(1))).scalar_one_or_none()
+    for cond in (
+        Agent.id == conv.agent_id if (conv and conv.agent_id) else None,
+        Agent.id == agent_id if agent_id else None,
+        func.lower(Agent.name) == agent_name.strip().lower() if agent_name.strip() else None,
+    ):
+        if cond is None:
+            continue
+        agent = (await db.execute(
+            select(Agent).where(cond, agent_visible_to(user)).order_by(Agent.is_official.desc()).limit(1)
+        )).scalar_one_or_none()
+        if agent:
+            break
 
     if agent:
         system = agent.system_prompt or f"You are {agent.name}, a specialized AI agent for {agent.category}. Assist the user directly and professionally."
@@ -431,7 +459,7 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
         if user_tool:
             t_name, t_args = user_tool
             yield f"data: {json.dumps({'type': 'tool_start', 'tool': t_name, 'args': t_args, 'agent_id': agent.id if agent else agent_id, 'agent_name': agent_display, 'avatar': agent_avatar})}\n\n"
-            t_res, t_art = await _execute_tool_call(t_name, t_args, user.id if user else "user", db)
+            t_res, t_art = await _execute_tool_call(t_name, t_args, user.id, db)
             if t_art:
                 artifacts.append(t_art)
                 yield f"data: {json.dumps({'type': 'artifact', 'artifact': t_art, 'agent_id': agent.id if agent else agent_id, 'agent_name': agent_display})}\n\n"
@@ -468,7 +496,7 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
                 t_name = t_call["name"]
                 t_args = t_call["args"]
                 yield f"data: {json.dumps({'type': 'tool_start', 'tool': t_name, 'args': t_args, 'agent_id': agent.id if agent else agent_id, 'agent_name': agent_display, 'avatar': agent_avatar})}\n\n"
-                t_res, t_art = await _execute_tool_call(t_name, t_args, user.id if user else "user", db)
+                t_res, t_art = await _execute_tool_call(t_name, t_args, user.id, db)
                 if t_art:
                     artifacts.append(t_art)
                     yield f"data: {json.dumps({'type': 'artifact', 'artifact': t_art, 'agent_id': agent.id if agent else agent_id, 'agent_name': agent_display})}\n\n"
@@ -506,7 +534,7 @@ async def chat_stream(body: dict, user: User | None = Depends(get_optional_user)
                 logging.getLogger("api").warning("Failed to save streamed assistant message: %s", e)
 
         # 3. Social Brain: Auto-learn interaction into Living Memory Graph
-        await _auto_learn_memory(message, final_text, user.id if user else None)
+        await _auto_learn_memory(message, final_text, user.id)
 
         yield f"data: {json.dumps({'type': 'agent_done', 'agent_id': agent.id if agent else agent_id, 'agent_name': agent_display})}\n\n"
         yield f"data: {json.dumps({'done': True})}\n\n"

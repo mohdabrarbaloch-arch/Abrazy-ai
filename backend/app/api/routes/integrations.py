@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_optional_user
+from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.db import get_db
 from app.models import Integration, User
@@ -153,23 +153,9 @@ def _get_provider_tools_catalog(provider: str) -> list[dict[str, Any]]:
     ]
 
 
-async def _resolve_user(db: AsyncSession, user: User | None) -> User:
-    if user:
-        return user
-    # Fallback to first user in system
-    first_user = (await db.execute(select(User).limit(1))).scalar_one_or_none()
-    if not first_user:
-        # Create default user if none exists
-        first_user = User(
-            email="mohdabrarbaloch@gmail.com",
-            hashed_password="mock",
-            full_name="Mohd Abrar Baloch",
-            is_active=True,
-        )
-        db.add(first_user)
-        await db.commit()
-        await db.refresh(first_user)
-    return first_user
+async def _resolve_user(db: AsyncSession, user: User) -> User:
+    """Integrations always belong to the logged-in user (no fallback account)."""
+    return user
 
 
 class ConnectPayload(BaseModel):
@@ -185,7 +171,7 @@ class ToolsUpdatePayload(BaseModel):
 
 @router.get("", response_model=list[IntegrationOut])
 async def list_integrations(
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     active_user = await _resolve_user(db, user)
@@ -195,7 +181,7 @@ async def list_integrations(
 
 @router.get("/connected")
 async def get_connected(
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """Get all connected integrations with tool counts."""
@@ -225,7 +211,7 @@ async def get_connected(
 async def direct_connect(
     provider: str,
     payload: ConnectPayload | None = None,
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """Directly connect or reconfigure an integration."""
@@ -246,7 +232,7 @@ async def direct_connect(
     ]
 
     meta_info = {
-        "account_email": payload.account_email if payload else "mohdabrarbaloch@gmail.com",
+        "account_email": (payload.account_email if payload and payload.account_email else active_user.email),
         "base_url": payload.base_url if payload else None,
     }
 
@@ -281,7 +267,7 @@ async def direct_connect(
 @router.get("/{provider}/connect")
 async def connect_oauth_url(
     provider: str,
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """Return OAuth authorization URL if configured, otherwise simulated connect."""
@@ -303,7 +289,7 @@ async def connect_oauth_url(
 @router.delete("/{provider}")
 async def disconnect(
     provider: str,
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """Disconnect an integration."""
@@ -323,7 +309,7 @@ async def disconnect(
 @router.get("/{provider}/tools")
 async def get_tools(
     provider: str,
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """Get available tools for a provider and user's enabled status."""
@@ -362,7 +348,7 @@ async def get_tools(
 async def update_tools(
     provider: str,
     payload: ToolsUpdatePayload,
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """Update which tools are enabled for a provider."""

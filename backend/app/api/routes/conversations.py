@@ -9,7 +9,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_optional_user
+from app.api.access import agent_visible_to, get_own_conversation, get_visible_agent
+from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.models import Agent, Conversation, Message, User
 from app.schemas import (
@@ -71,132 +72,109 @@ async def _enrich_conversation(conv: Conversation, db: AsyncSession) -> dict[str
 
 @router.get("", response_model=list[ConversationOut])
 async def list_conversations(
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    limit: int = Query(default=50, le=100),
+    limit: int = Query(default=50, ge=1, le=100),
 ):
-    """List conversations for user or guest. Auto-seeds default conversations from existing agents if empty."""
-    query = select(Conversation).options(selectinload(Conversation.agent))
-
-    if user:
-        query = query.where(or_(Conversation.user_id == user.id, Conversation.user_id.is_(None)))
-    
-    limit_val = limit if isinstance(limit, int) else 50
-    query = query.order_by(Conversation.updated_at.desc()).limit(limit_val)
+    """List the caller's conversations. Seeds starter chats with official/public agents if empty."""
+    query = (
+        select(Conversation)
+        .options(selectinload(Conversation.agent))
+        .where(Conversation.user_id == user.id)
+        .order_by(Conversation.updated_at.desc())
+        .limit(limit)
+    )
     rows = (await db.execute(query)).scalars().all()
 
-    # If no conversations exist yet, auto-seed default conversations from available agents
     if not rows:
-        agent_query = select(Agent).order_by(Agent.is_official.desc(), Agent.created_at.desc()).limit(8)
+        agent_query = (
+            select(Agent)
+            .where(agent_visible_to(None))  # official/public only: never another user's private agent
+            .order_by(Agent.is_official.desc(), Agent.created_at.desc())
+            .limit(8)
+        )
         agents = (await db.execute(agent_query)).scalars().all()
-
+        for agent in agents:
+            conv = Conversation(user_id=user.id, title=agent.name, is_group=False, agent_id=agent.id)
+            db.add(conv)
+            await db.flush()
+            db.add(Message(
+                conversation_id=conv.id,
+                sender_type="agent",
+                sender_id=agent.id,
+                sender_name=agent.name,
+                content=f"Hello! I am {agent.name}. How can I assist you with your project or workflow today?",
+            ))
         if agents:
-            user_id = user.id if user else None
-            for agent in agents:
-                conv = Conversation(
-                    user_id=user_id,
-                    title=agent.name,
-                    is_group=False,
-                    agent_id=agent.id,
-                )
-                db.add(conv)
-                await db.flush()
-
-                welcome_msg = Message(
-                    conversation_id=conv.id,
-                    sender_type="agent",
-                    sender_id=agent.id,
-                    sender_name=agent.name,
-                    content=f"Hello! I am {agent.name}. How can I assist you with your project or workflow today?",
-                )
-                db.add(welcome_msg)
-
             await db.commit()
+            rows = (await db.execute(query)).scalars().all()
 
-            # Re-fetch populated conversations
-            re_query = select(Conversation).options(selectinload(Conversation.agent))
-            if user:
-                re_query = re_query.where(or_(Conversation.user_id == user.id, Conversation.user_id.is_(None)))
-            re_query = re_query.order_by(Conversation.updated_at.desc()).limit(limit_val)
-            rows = (await db.execute(re_query)).scalars().all()
-
-    enriched = [await _enrich_conversation(c, db) for c in rows]
-    return enriched
+    return [await _enrich_conversation(c, db) for c in rows]
 
 
 @router.post("", response_model=ConversationOut, status_code=status.HTTP_201_CREATED)
 async def create_conversation(
     body: ConversationCreate,
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a new 1-on-1 or multi-agent group conversation."""
-    user_id = user.id if user else None
+    """Create a new 1-on-1 or multi-agent group conversation owned by the caller."""
     title = body.title
-
-    # If 1-on-1 and title is default, use agent's name
-    if not body.is_group and body.agent_id:
-        agent = (await db.execute(select(Agent).where(Agent.id == body.agent_id))).scalar_one_or_none()
-        if agent and (title == "New Chat" or not title):
+    agent = None
+    if body.agent_id:
+        agent = await get_visible_agent(db, body.agent_id, user)
+        if not body.is_group and (title == "New Chat" or not title):
             title = agent.name
 
+    member_ids: list[str] = []
+    if body.member_agent_ids:
+        visible = (
+            await db.execute(
+                select(Agent.id).where(Agent.id.in_(body.member_agent_ids), agent_visible_to(user))
+            )
+        ).scalars().all()
+        allowed = set(visible)
+        member_ids = [a for a in body.member_agent_ids if a in allowed]
+
     conv = Conversation(
-        user_id=user_id,
+        user_id=user.id,
         title=title,
         is_group=body.is_group,
         agent_id=body.agent_id,
-        member_agent_ids=body.member_agent_ids,
+        member_agent_ids=member_ids,
     )
     db.add(conv)
     await db.flush()
 
-    # Add welcome message
     if body.is_group:
-        welcome_content = f"Group '{title}' created with {len(body.member_agent_ids)} agents ready to collaborate!"
-        msg = Message(
+        db.add(Message(
             conversation_id=conv.id,
             sender_type="system",
             sender_id="system",
             sender_name="System",
-            content=welcome_content,
-        )
-        db.add(msg)
-    elif body.agent_id:
-        agent = (await db.execute(select(Agent).where(Agent.id == body.agent_id))).scalar_one_or_none()
-        agent_name = agent.name if agent else "AI Agent"
-        msg = Message(
+            content=f"Group '{title}' created with {len(member_ids)} agents ready to collaborate!",
+        ))
+    elif agent:
+        db.add(Message(
             conversation_id=conv.id,
             sender_type="agent",
-            sender_id=body.agent_id,
-            sender_name=agent_name,
-            content=f"Hello! I am {agent_name}. How can I assist you with your project today?",
-        )
-        db.add(msg)
+            sender_id=agent.id,
+            sender_name=agent.name,
+            content=f"Hello! I am {agent.name}. How can I assist you with your project today?",
+        ))
 
     await db.commit()
     await db.refresh(conv)
-
-    enriched = await _enrich_conversation(conv, db)
-    return enriched
+    return await _enrich_conversation(conv, db)
 
 
 @router.get("/{conversation_id}", response_model=ConversationOut)
 async def get_conversation(
     conversation_id: str,
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get conversation details by ID."""
-    conv = (
-        await db.execute(
-            select(Conversation)
-            .options(selectinload(Conversation.agent))
-            .where(Conversation.id == conversation_id)
-        )
-    ).scalar_one_or_none()
-
-    if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
+    conv = await get_own_conversation(db, conversation_id, user)
     return await _enrich_conversation(conv, db)
 
 
@@ -204,44 +182,32 @@ async def get_conversation(
 async def update_conversation(
     conversation_id: str,
     body: ConversationUpdate,
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Update conversation title or member agents."""
-    conv = (
-        await db.execute(
-            select(Conversation)
-            .options(selectinload(Conversation.agent))
-            .where(Conversation.id == conversation_id)
-        )
-    ).scalar_one_or_none()
-
-    if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
+    conv = await get_own_conversation(db, conversation_id, user)
     if body.title is not None:
         conv.title = body.title
     if body.member_agent_ids is not None:
-        conv.member_agent_ids = body.member_agent_ids
-
+        visible = (
+            await db.execute(
+                select(Agent.id).where(Agent.id.in_(body.member_agent_ids), agent_visible_to(user))
+            )
+        ).scalars().all()
+        allowed = set(visible)
+        conv.member_agent_ids = [a for a in body.member_agent_ids if a in allowed]
     await db.commit()
     await db.refresh(conv)
-
     return await _enrich_conversation(conv, db)
 
 
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_conversation(
     conversation_id: str,
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Delete a conversation and its messages."""
-    conv = (
-        await db.execute(select(Conversation).where(Conversation.id == conversation_id))
-    ).scalar_one_or_none()
-
-    if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
+    conv = await get_own_conversation(db, conversation_id, user)
     await db.delete(conv)
     await db.commit()
     return None
@@ -250,48 +216,42 @@ async def delete_conversation(
 @router.get("/{conversation_id}/messages", response_model=list[MessageOut])
 async def list_messages(
     conversation_id: str,
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-    limit: int = Query(default=100, le=500),
+    limit: int = Query(default=100, ge=1, le=500),
 ):
-    """Fetch message history for a conversation."""
-    limit_val = limit if isinstance(limit, int) else 100
-    query = (
-        select(Message)
-        .where(Message.conversation_id == conversation_id)
-        .order_by(Message.created_at.asc())
-        .limit(limit_val)
-    )
-    rows = (await db.execute(query)).scalars().all()
-    return rows
+    """Most recent `limit` messages, returned oldest-first for display."""
+    await get_own_conversation(db, conversation_id, user)
+    newest = (
+        await db.execute(
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    return list(reversed(newest))
 
 
 @router.post("/{conversation_id}/messages", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
 async def create_message(
     conversation_id: str,
     body: MessageCreate,
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Add a message to a conversation."""
-    conv = (
-        await db.execute(select(Conversation).where(Conversation.id == conversation_id))
-    ).scalar_one_or_none()
-
-    if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
+    """Add a user message. Sender is always the caller: clients cannot post as an agent."""
+    conv = await get_own_conversation(db, conversation_id, user)
     msg = Message(
         conversation_id=conversation_id,
-        sender_type=body.sender_type,
-        sender_id=body.sender_id,
-        sender_name=body.sender_name,
+        sender_type="user",
+        sender_id=user.id,
+        sender_name=user.full_name or "You",
         content=body.content,
         artifacts=body.artifacts,
     )
     db.add(msg)
-
-    # Touch updated_at on conversation
     conv.updated_at = func.now()
-
     await db.commit()
     await db.refresh(msg)
     return msg

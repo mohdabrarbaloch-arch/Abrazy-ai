@@ -55,13 +55,15 @@ async def get_optional_user(
     creds: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: AsyncSession = Depends(get_db),
 ) -> User | None:
-    """Allow unauthenticated access for public and demo interactions."""
+    """Return the logged-in user, or None for anonymous visitors.
+
+    Never substitute another account: an anonymous request must not act as any user.
+    Use this only on routes that serve public data; private data uses get_current_user.
+    """
     try:
         return await get_current_user(request, creds, db)
-    except Exception:
-        # Fallback to system or first available user in database
-        first_user = (await db.execute(select(User).limit(1))).scalar_one_or_none()
-        return first_user
+    except HTTPException:
+        return None
 
 
 # --- Simple in-memory rate limiter (swap for redis in prod) ---

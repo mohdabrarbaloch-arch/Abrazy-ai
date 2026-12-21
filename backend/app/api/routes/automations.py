@@ -11,9 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.llm import get_adapter
+from app.api.access import agent_visible_to, get_visible_agent
+from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.db import get_session
-from app.models import Agent, Automation, Conversation, Message
+from app.models import Agent, Automation, Conversation, Message, User
 
 log = logging.getLogger("automations")
 router = APIRouter(prefix="/automations", tags=["automations"])
@@ -89,18 +91,32 @@ DEFAULT_SEEDED_AUTOMATIONS = [
 ]
 
 
-async def _seed_if_empty(session: AsyncSession) -> None:
-    """Auto-seeds default automations if table is empty."""
-    res = await session.execute(select(Automation).limit(1))
+async def _get_own_automation(session: AsyncSession, automation_id: str, user: User) -> Automation:
+    auto = (
+        await session.execute(
+            select(Automation).where(Automation.id == automation_id, Automation.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if auto is None:
+        raise HTTPException(status_code=404, detail="Automation not found")
+    return auto
+
+
+async def _seed_if_empty(session: AsyncSession, user: User) -> None:
+    """Seed starter automations for a user who has none."""
+    res = await session.execute(select(Automation).where(Automation.user_id == user.id).limit(1))
     if res.scalars().first() is None:
-        log.info("Auto-seeding default Work & Life automations...")
-        # Get first agent if exists to assign
-        agent_res = await session.execute(select(Agent).limit(1))
+        log.info("Seeding starter automations for user %s", user.id)
+        # Assign an official/public agent, never another user's private agent
+        agent_res = await session.execute(
+            select(Agent).where(agent_visible_to(None)).order_by(Agent.is_official.desc()).limit(1)
+        )
         first_agent = agent_res.scalars().first()
         agent_id = first_agent.id if first_agent else None
 
         for item in DEFAULT_SEEDED_AUTOMATIONS:
             auto = Automation(
+                user_id=user.id,
                 title=item["title"],
                 description=item["description"],
                 schedule_cron=item["schedule_cron"],
@@ -117,11 +133,16 @@ async def _seed_if_empty(session: AsyncSession) -> None:
 async def list_automations(
     category: str | None = None,
     session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
 ) -> list[dict[str, Any]]:
     """List all automations, auto-seeding defaults if empty."""
-    await _seed_if_empty(session)
+    await _seed_if_empty(session, user)
 
-    stmt = select(Automation, Agent.name.label("agent_name")).outerjoin(Agent, Automation.agent_id == Agent.id)
+    stmt = (
+        select(Automation, Agent.name.label("agent_name"))
+        .outerjoin(Agent, Automation.agent_id == Agent.id)
+        .where(Automation.user_id == user.id)
+    )
     if category:
         stmt = stmt.where(Automation.category == category)
     stmt = stmt.order_by(Automation.created_at.desc())
@@ -153,9 +174,13 @@ async def list_automations(
 async def create_automation(
     payload: AutomationCreate,
     session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Create a new automation rule."""
+    """Create a new automation rule owned by the caller."""
+    if payload.agent_id:
+        await get_visible_agent(session, payload.agent_id, user)
     auto = Automation(
+        user_id=user.id,
         title=payload.title,
         description=payload.description,
         agent_id=payload.agent_id,
@@ -195,11 +220,10 @@ async def create_automation(
 async def toggle_automation(
     automation_id: str,
     session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Toggle the enabled/paused state of an automation."""
-    auto = await session.get(Automation, automation_id)
-    if not auto:
-        raise HTTPException(status_code=404, detail="Automation not found")
+    auto = await _get_own_automation(session, automation_id, user)
 
     auto.is_active = not auto.is_active
     await session.commit()
@@ -232,16 +256,17 @@ async def toggle_automation(
 async def run_automation_now(
     automation_id: str,
     session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Execute the automation prompt immediately with the assigned AI agent."""
-    auto = await session.get(Automation, automation_id)
-    if not auto:
-        raise HTTPException(status_code=404, detail="Automation not found")
+    auto = await _get_own_automation(session, automation_id, user)
 
     agent_name = "Super Agent"
     system_prompt = "You are an autonomous AI executive assistant executing scheduled automations."
     if auto.agent_id:
-        ag = await session.get(Agent, auto.agent_id)
+        ag = (
+            await session.execute(select(Agent).where(Agent.id == auto.agent_id, agent_visible_to(user)))
+        ).scalar_one_or_none()
         if ag:
             agent_name = ag.name
             if ag.system_prompt:
@@ -284,11 +309,11 @@ async def run_automation_now(
     # Save to conversation & message
     conv_title = f"Automation: {auto.title}"
     conv_res = await session.execute(
-        select(Conversation).where(Conversation.title == conv_title).limit(1)
+        select(Conversation).where(Conversation.title == conv_title, Conversation.user_id == user.id).limit(1)
     )
     conv = conv_res.scalars().first()
     if not conv:
-        conv = Conversation(title=conv_title, is_group=False, agent_id=auto.agent_id)
+        conv = Conversation(user_id=user.id, title=conv_title, is_group=False, agent_id=auto.agent_id)
         session.add(conv)
         await session.commit()
         await session.refresh(conv)
@@ -322,11 +347,10 @@ async def run_automation_now(
 async def delete_automation(
     automation_id: str,
     session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
 ) -> None:
     """Delete an automation rule."""
-    auto = await session.get(Automation, automation_id)
-    if not auto:
-        raise HTTPException(status_code=404, detail="Automation not found")
+    auto = await _get_own_automation(session, automation_id, user)
 
     await session.delete(auto)
     await session.commit()

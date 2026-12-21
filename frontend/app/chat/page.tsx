@@ -10,7 +10,7 @@ import GroupCreationModal from "@/components/GroupCreationModal";
 import SearchMediaDrawer from "@/components/SearchMediaDrawer";
 import ChatHeaderFlyout from "@/components/ChatHeaderFlyout";
 import { API_URL } from "@/lib/config";
-import { api } from "@/lib/api";
+import { api, authHeaders, handleUnauthorized } from "@/lib/api";
 import { GroqLogo, GeminiLogo, OpenAILogo, ClaudeLogo } from "@/components/BrandLogos";
 import { Users, Search, Image as ImageIcon, Globe, Cpu, Sparkles, BrainCircuit, Check, Zap, FileText } from "lucide-react";
 
@@ -537,7 +537,7 @@ function ChatPageContent() {
     try {
       const response = await fetch(`${API_URL}/api/tasks/chat/stream`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           conversation_id: selectedChatId,
           agent_id: selectedChat?.type === "agent" ? selectedChatId : undefined,
@@ -549,6 +549,7 @@ function ChatPageContent() {
         }),
       });
 
+      if (response.status === 401) handleUnauthorized();
       if (!response.ok || !response.body) {
         throw new Error(`Server returned ${response.status}`);
       }
