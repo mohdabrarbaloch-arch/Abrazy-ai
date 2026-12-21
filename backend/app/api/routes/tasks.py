@@ -26,6 +26,7 @@ import logging
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 MAX_MESSAGE_CHARS = 20_000
+ALLOWED_PROVIDERS = {"groq", "gemini", "openai", "anthropic", "ollama"}
 
 
 def _detect_user_tool_intent(text: str) -> tuple[str, dict] | None:
@@ -163,8 +164,14 @@ async def chat_stream(body: dict, user: User = Depends(get_current_user), db: As
     model = body.get("model") or "openai/gpt-oss-120b"
     if model in ("llama-3.3-70b-versatile", "gemma3:4b"):
         model = "openai/gpt-oss-120b"
-    provider = body.get("provider") or "groq"
+    provider = str(body.get("provider") or "groq").lower()
+    if provider not in ALLOWED_PROVIDERS:
+        raise HTTPException(status_code=422, detail=f"Unknown provider. Use one of: {', '.join(sorted(ALLOWED_PROVIDERS))}")
+    if not isinstance(model, str) or len(model) > 100:
+        raise HTTPException(status_code=422, detail="Invalid model name")
     api_key = body.get("api_key")
+    if api_key is not None and (not isinstance(api_key, str) or len(api_key) > 512):
+        raise HTTPException(status_code=422, detail="Invalid API key")
 
     conv: Conversation | None = None
     if conversation_id:
@@ -483,7 +490,9 @@ async def chat_stream(body: dict, user: User = Depends(get_current_user), db: As
                         full_response.append(chunk.delta)
                         yield f"data: {json.dumps({'type': 'delta', 'delta': chunk.delta, 'agent_id': agent.id if agent else agent_id, 'agent_name': agent_display, 'avatar': agent_avatar})}\n\n"
             except Exception as gem_err:
-                err_text = f"Unable to reach the language model right now ({err}). Please check your API key or network connection."
+                logging.getLogger("api").warning("Gemini fallback also failed: %s", gem_err)
+                # Never echo provider errors to the client: they can contain keys or internal URLs.
+                err_text = "Unable to reach the language model right now. Please check your API key or try again shortly."
                 full_response.append(err_text)
                 yield f"data: {json.dumps({'type': 'delta', 'delta': err_text, 'agent_id': agent.id if agent else agent_id, 'agent_name': agent_display, 'avatar': agent_avatar})}\n\n"
 

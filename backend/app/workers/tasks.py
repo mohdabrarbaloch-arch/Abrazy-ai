@@ -34,7 +34,7 @@ async def _execute(task_id: str) -> None:
     from app.core.db import SessionLocal
     from app.models import Agent, Task
     from app.agents.orchestrator import run_agent
-    from app.realtime import hub
+    from app.realtime.hub import hub
 
     async with SessionLocal() as db:
         task = (await db.execute(select(Task).where(Task.id == task_id))).scalar_one_or_none()

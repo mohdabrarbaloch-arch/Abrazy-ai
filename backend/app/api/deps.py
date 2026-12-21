@@ -1,6 +1,7 @@
 """Auth dependencies + rate limiting middleware."""
 from __future__ import annotations
 
+import logging
 import time
 from collections import defaultdict, deque
 
@@ -66,21 +67,98 @@ async def get_optional_user(
         return None
 
 
-# --- Simple in-memory rate limiter (swap for redis in prod) ---
+# --- Rate limiter (audit F2-F4) ---------------------------------------------------------------
+# Keyed by user id when a valid access token is present, else by the real client IP.
+# Uses Redis (shared by all API instances) when reachable, otherwise an in-process window
+# that evicts idle keys. The middleware turns a hit into a proper 429 response.
+
+log = logging.getLogger("ratelimit")
+
+
+def client_ip(request) -> str:
+    headers = getattr(request, "headers", None) or {}
+    if settings.TRUST_PROXY_HEADERS:
+        fwd = headers.get("x-forwarded-for", "")
+        if fwd:
+            return fwd.split(",")[0].strip()
+    client = getattr(request, "client", None)
+    return client.host if client else "anon"
+
+
+def rate_key(request) -> str:
+    headers = getattr(request, "headers", None) or {}
+    auth = headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        try:
+            payload = decode_token(auth[7:])
+            if payload.get("type") == "access" and payload.get("sub"):
+                return f"u:{payload['sub']}"
+        except Exception:
+            pass
+    return f"ip:{client_ip(request)}"
+
+
 class RateLimiter:
-    def __init__(self, per_minute: int) -> None:
+    def __init__(self, per_minute: int, redis_url: str | None = None) -> None:
         self.per_minute = per_minute
         self.hits: dict[str, deque] = defaultdict(deque)
+        self._last_sweep = time.time()
+        self._redis_url = redis_url
+        self._redis = None
+        self._redis_checked_at = 0.0
 
-    async def __call__(self, request: Request) -> None:
-        ip = request.client.host if request.client else "anon"
+    async def _redis_client(self):
+        if not self._redis_url:
+            return None
         now = time.time()
-        window = self.hits[ip]
+        if self._redis is None and now - self._redis_checked_at > 60:
+            self._redis_checked_at = now
+            try:
+                import redis.asyncio as aioredis
+
+                client = aioredis.from_url(self._redis_url, socket_connect_timeout=0.5, socket_timeout=0.5)
+                await client.ping()
+                self._redis = client
+            except Exception:  # noqa: BLE001
+                self._redis = None
+        return self._redis
+
+    def _hit_memory(self, key: str, now: float) -> int | None:
+        if now - self._last_sweep > 60:  # drop keys idle for a minute so memory cannot grow forever
+            for k in [k for k, w in self.hits.items() if not w or w[-1] < now - 60]:
+                del self.hits[k]
+            self._last_sweep = now
+        window = self.hits[key]
         while window and window[0] < now - 60:
             window.popleft()
         if len(window) >= self.per_minute:
-            raise HTTPException(status_code=429, detail="Rate limit exceeded")
+            return max(1, int(60 - (now - window[0])))
         window.append(now)
+        return None
+
+    async def hit(self, request) -> int | None:
+        """Record a request. Returns seconds to wait when over the limit, else None."""
+        key = rate_key(request)
+        now = time.time()
+        r = await self._redis_client()
+        if r is not None:
+            try:
+                bucket = f"rl:{key}:{int(now // 60)}"
+                count = await r.incr(bucket)
+                if count == 1:
+                    await r.expire(bucket, 61)
+                return None if count <= self.per_minute else max(1, 60 - int(now % 60))
+            except Exception as e:  # noqa: BLE001
+                log.warning("Redis rate limit failed, using memory: %s", e)
+                self._redis = None
+        return self._hit_memory(key, now)
+
+    async def __call__(self, request) -> None:
+        if await self.hit(request) is not None:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded")
 
 
-rate_limiter = RateLimiter(settings.RATE_LIMIT_PER_MINUTE)
+rate_limiter = RateLimiter(
+    settings.RATE_LIMIT_PER_MINUTE,
+    redis_url=None if settings.ENVIRONMENT == "test" else settings.REDIS_URL,
+)

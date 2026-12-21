@@ -71,6 +71,8 @@ export default function LoginPage() {
     try {
       const result = await api.oauthConnect(provider);
       if (result && result.url) {
+        // Remember the state so the callback page can check the redirect really started here
+        sessionStorage.setItem("oauth_state", result.state);
         window.location.href = result.url;
         return;
       }
@@ -89,27 +91,10 @@ export default function LoginPage() {
     onSuccess: async (tokenResponse) => {
       setSocialLoading("google");
       try {
-        // Get user info from Google
-        const userInfo = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-          headers: { Authorization: `Bearer ${tokenResponse.access_token}` },
-        }).then(r => r.json());
-
-        const email = userInfo.email;
-        const name = userInfo.name || email.split("@")[0];
-        const googlePassword = `google_${userInfo.sub}`;
-
-        // Try login first
-        try {
-          const r = await api.login({ email, password: googlePassword });
-          localStorage.setItem("token", r.access_token);
-          if (r.refresh_token) localStorage.setItem("refresh_token", r.refresh_token);
-        } catch {
-          // Register new user
-          await api.register({ email, password: googlePassword, full_name: name });
-          const r = await api.login({ email, password: googlePassword });
-          localStorage.setItem("token", r.access_token);
-          if (r.refresh_token) localStorage.setItem("refresh_token", r.refresh_token);
-        }
+        // The backend checks this token with Google and signs the user in or up
+        const r = await api.googleLogin(tokenResponse.access_token);
+        localStorage.setItem("token", r.access_token);
+        if (r.refresh_token) localStorage.setItem("refresh_token", r.refresh_token);
 
         // Check onboarding status
         try {

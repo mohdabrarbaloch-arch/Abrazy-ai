@@ -34,17 +34,46 @@ async def checkout(plan: str = "pro", user: User = Depends(get_current_user)):
     return {"url": "https://checkout.stripe.com/mock", "plan": plan}
 
 
+STRIPE_TOLERANCE_SECONDS = 300
+
+
+def verify_stripe_signature(payload: bytes, header: str, secret: str, now: float | None = None) -> None:
+    """Stripe's scheme: header 't=<ts>,v1=<hex>' where v1 = HMAC-SHA256(secret, f'{t}.{payload}'). Audit S14."""
+    import hashlib
+    import hmac
+    import time
+
+    parts: dict[str, list[str]] = {}
+    for item in header.split(","):
+        k, _, v = item.strip().partition("=")
+        parts.setdefault(k, []).append(v)
+    try:
+        ts = int(parts["t"][0])
+    except (KeyError, ValueError, IndexError):
+        raise HTTPException(status_code=400, detail="Invalid Stripe signature header")
+    if abs((now or time.time()) - ts) > STRIPE_TOLERANCE_SECONDS:
+        raise HTTPException(status_code=400, detail="Stripe signature too old")
+    expected = hmac.new(secret.encode(), f"{ts}.".encode() + payload, hashlib.sha256).hexdigest()
+    if not any(hmac.compare_digest(expected, sig) for sig in parts.get("v1", [])):
+        raise HTTPException(status_code=400, detail="Invalid Stripe signature")
+
+
 @router.post("/webhook")
 async def stripe_webhook(request: Request, db: AsyncSession = Depends(get_db)):
     if not settings.STRIPE_WEBHOOK_SECRET:
         raise HTTPException(status_code=503, detail="Webhook secret not configured")
-    # In production: verify signature with stripe.Webhook.construct_event.
-    event = json.loads(await request.body())
+    payload = await request.body()
+    verify_stripe_signature(payload, request.headers.get("Stripe-Signature", ""), settings.STRIPE_WEBHOOK_SECRET)
+    try:
+        event = json.loads(payload)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
     if event.get("type") == "checkout.session.completed":
-        cust = event["data"]["object"].get("client_reference_id")
+        obj = (event.get("data") or {}).get("object") or {}
+        cust = obj.get("client_reference_id")
         if cust:
             user = (await db.execute(select(User).where(User.id == cust))).scalar_one_or_none()
             if user:
-                user.stripe_customer_id = event["data"]["object"].get("customer")
+                user.stripe_customer_id = obj.get("customer")
                 await db.commit()
     return {"received": True}

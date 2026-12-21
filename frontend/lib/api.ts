@@ -43,9 +43,12 @@ export const api = {
   me: () => req("/api/auth/me"),
   updateProfile: (b: any) => req("/api/auth/profile", { method: "PATCH", body: JSON.stringify(b) }),
   sendMagicLink: (b: { email: string }) => req("/api/auth/magic-link", { method: "POST", body: JSON.stringify(b) }),
-  verifyMagicLink: (token: string) => req<{ access_token: string; refresh_token: string }>(`/api/auth/magic-link/verify?token=${token}`),
-  oauthConnect: (provider: string) => req<{ url: string; dev_mode?: boolean }>(`/api/auth/oauth/${provider}/connect`),
-  oauthCallback: (provider: string, code: string, state?: string) => req<{ access_token: string; refresh_token: string }>(`/api/auth/oauth/${provider}/callback?code=${code}${state ? `&state=${state}` : ""}`),
+  verifyMagicLink: (token: string) => req<{ access_token: string; refresh_token: string }>("/api/auth/magic-link/verify", { method: "POST", body: JSON.stringify({ token }) }),
+  oauthConnect: (provider: string) => req<{ url: string; state: string }>(`/api/auth/oauth/${provider}/connect`),
+  // One-time code from the OAuth redirect -> tokens (tokens never travel in URLs)
+  oauthExchange: (loginCode: string) => req<{ access_token: string; refresh_token: string }>("/api/auth/oauth/exchange", { method: "POST", body: JSON.stringify({ login_code: loginCode }) }),
+  // Google access token from @react-oauth/google; the backend verifies it with Google
+  googleLogin: (accessToken: string) => req<{ access_token: string; refresh_token: string }>("/api/auth/google/token", { method: "POST", body: JSON.stringify({ access_token: accessToken }) }),
   // agents
   listAgents: () => req<any[]>("/api/agents"),
   createAgent: (b: any) => req("/api/agents", { method: "POST", body: JSON.stringify(b) }),
