@@ -46,28 +46,25 @@ export default function LandingPage() {
               <span className="font-extrabold text-base tracking-tight bg-gradient-to-r from-white via-slate-100 to-slate-400 bg-clip-text text-transparent">
                 Abrazy.ai
               </span>
-              <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                AI Workforce OS
-              </span>
             </div>
           </Link>
 
           {/* Navigation Links */}
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-300">
             <Link href="/chat" className="hover:text-emerald-400 transition">
-              Workforce Room
+              Chat
             </Link>
             <Link href="/discover" className="hover:text-emerald-400 transition">
-              Agent Directory
+              Agents
             </Link>
             <Link href="/automations" className="hover:text-emerald-400 transition">
               Automations
             </Link>
             <Link href="/memory" className="hover:text-emerald-400 transition">
-              Living Memory Graph
+              Memory
             </Link>
             <Link href="/feed" className="hover:text-emerald-400 transition">
-              Activity Feed
+              Feed
             </Link>
           </nav>
 
@@ -83,7 +80,7 @@ export default function LandingPage() {
               href="/chat"
               className="inline-flex items-center gap-2 text-xs font-semibold px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold shadow-lg shadow-emerald-500/25 transition active:scale-95"
             >
-              <span>Launch Workspace</span>
+              <span>Open Abrazy</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -91,27 +88,25 @@ export default function LandingPage() {
       </header>
 
       {/* 2. Hero Section */}
-      <section className="pt-20 pb-16 px-6 max-w-7xl mx-auto flex flex-col items-center text-center">
+      <section className="pt-20 pb-16 px-4 sm:px-6 w-full max-w-7xl mx-auto flex flex-col items-center text-center">
         {/* Release Tag */}
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-xs font-medium text-slate-300 shadow-inner mb-8">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-emerald-400 font-semibold">Teamily-Grade Architecture</span>
-          <span className="text-slate-500">·</span>
-          <span>Autonomous Multi-Agent Turn Taking is Live</span>
-          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+          <span>Built in Pakistan, replies in your language</span>
         </div>
 
         {/* Main Headline */}
         <h1 className="text-4xl sm:text-6xl md:text-7xl font-extrabold tracking-tight max-w-4xl leading-[1.1] mb-6">
-          Build & Orchestrate Your{" "}
+          Put a team of{" "}
           <span className="bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent">
-            Autonomous AI Workforce
-          </span>
+            AI agents
+          </span>{" "}
+          to work
         </h1>
 
         {/* Subtitle */}
         <p className="text-base sm:text-lg md:text-xl text-slate-400 max-w-2xl font-normal leading-relaxed mb-10">
-          Coordinate specialized multi-agent squads, persistent 2D living memory graphs, and free real-time web & image tools into unified automated workflows.
+          Chat with 30+ specialists, let several of them solve a problem together, and have daily work done on a schedule. You approve everything before it is sent.
         </p>
 
         {/* Action Buttons */}
@@ -120,7 +115,7 @@ export default function LandingPage() {
             href="/chat"
             className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-bold text-sm shadow-xl shadow-emerald-500/20 flex items-center justify-center gap-2 transition active:scale-95"
           >
-            <span>Launch Autonomous Workspace</span>
+            <span>Start chatting</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
           <Link
@@ -128,14 +123,14 @@ export default function LandingPage() {
             className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 font-semibold text-sm flex items-center justify-center gap-2 transition"
           >
             <Users className="w-4 h-4 text-emerald-400" />
-            <span>Explore Agent Squads</span>
+            <span>See the agents</span>
           </Link>
           <Link
             href="/automations"
             className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-slate-900/50 hover:bg-slate-800/80 border border-slate-800 text-slate-300 font-medium text-sm flex items-center justify-center gap-2 transition"
           >
             <Zap className="w-4 h-4 text-amber-400" />
-            <span>Automations Scheduler</span>
+            <span>Automations</span>
           </Link>
         </div>
 
@@ -148,28 +143,28 @@ export default function LandingPage() {
                 <span className="w-3 h-3 rounded-full bg-red-500/80" />
                 <span className="w-3 h-3 rounded-full bg-amber-500/80" />
                 <span className="w-3 h-3 rounded-full bg-emerald-500/80" />
-                <span className="ml-3 text-xs font-semibold text-slate-300 flex items-center gap-2">
-                  <span>Squad Room: Product Launch & Engineering Core</span>
-                  <span className="bg-emerald-500/10 text-emerald-400 text-[10px] px-2 py-0.5 rounded-full border border-emerald-500/20 font-mono">
-                    4 Agents Collaborating
+                <span className="ml-1 sm:ml-3 text-xs font-semibold text-slate-300 flex items-center gap-2 min-w-0">
+                  <span className="truncate">Example: Marketing Campaign Squad</span>
+                  <span className="bg-emerald-500/10 text-emerald-400 text-[10px] px-2 py-0.5 rounded-full border border-emerald-500/20 font-mono whitespace-nowrap">
+                    4 agents
                   </span>
                 </span>
               </div>
-              <div className="flex items-center gap-3 text-xs text-slate-400">
+              <div className="hidden sm:flex items-center gap-3 text-xs text-slate-400">
                 <span className="flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>Sequential Turn-Taking SSE</span>
+                  <span>Agents answer in turn</span>
                 </span>
               </div>
             </div>
 
             {/* Simulated Live Chat Stream */}
-            <div className="p-6 space-y-4 bg-[#090D14]/90 min-h-[380px] max-h-[460px] overflow-y-auto">
+            <div className="p-4 sm:p-6 space-y-4 bg-[#090D14]/90 min-h-[380px] max-h-[460px] overflow-y-auto">
               {/* User Prompt */}
               <div className="flex justify-end">
                 <div className="bg-emerald-600/20 border border-emerald-500/30 text-emerald-100 rounded-2xl rounded-tr-xs px-4 py-3 max-w-xl text-xs leading-relaxed shadow-sm">
-                  <span className="font-semibold block text-emerald-300 text-[11px] mb-1">User Command:</span>
-                  "Design a launch campaign for our new autonomous AI features. Include real market competitor pricing, a photorealistic hero banner mockup, and a Python worker script for automated reporting."
+                  <span className="font-semibold block text-emerald-300 text-[11px] mb-1">You</span>
+                  Plan a small launch campaign for my automatic water motor controller. Budget 50,000 rupees. I also need a banner.
                 </div>
               </div>
 
@@ -180,25 +175,25 @@ export default function LandingPage() {
                 </div>
                 <div className="space-y-1 max-w-2xl">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-200">Lead Strategist</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-mono">groq/llama-3.3-70b</span>
-                    <span className="text-[10px] text-slate-500">Turn 1/3</span>
+                    <span className="text-xs font-bold text-slate-200">Marketing Strategist</span>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 font-mono">web search</span>
+                    <span className="text-[10px] text-slate-500">1 of 4</span>
                   </div>
                   <div className="bg-slate-900/90 border border-slate-800 rounded-2xl rounded-tl-xs p-3.5 text-xs text-slate-300 leading-relaxed">
-                    Strategy outline compiled:
+                    Here is the plan:
                     <ul className="list-disc ml-4 mt-1.5 space-y-1 text-slate-400">
-                      <li>Position Abrazy.ai as the zero-token-tax workforce alternative to Teamily and CrewAI.</li>
-                      <li>Delegating live competitor audit to <span className="text-emerald-400 font-medium">@Web Intelligence</span>.</li>
-                      <li>Delegating visual banner synthesis to <span className="text-cyan-400 font-medium">@Creative Media Agent</span>.</li>
+                      <li>Main message: water motors that switch themselves off.</li>
+                      <li>Audience: homes in Karachi with roof tanks.</li>
+                      <li>Next: Visual Designer makes the banner.</li>
                     </ul>
                   </div>
                 </div>
               </div>
 
               {/* Tool Execution Pill: Web Search */}
-              <div className="flex items-center gap-2 text-xs text-emerald-400 bg-emerald-950/40 px-3.5 py-1.5 rounded-full w-max border border-emerald-800/50">
+              <div className="flex items-center gap-2 text-xs text-emerald-400 bg-emerald-950/40 px-3.5 py-1.5 rounded-2xl w-fit max-w-full border border-emerald-800/50">
                 <Search className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-                <span className="font-mono text-[11px]">web_search: "autonomous AI agent platforms enterprise pricing 2026" (DuckDuckGo Live)</span>
+                <span className="font-mono text-[11px]">Searching the web: "water motor controller price Karachi"</span>
               </div>
 
               {/* Agent 2: Creative Media Agent with Pollinations Artifact */}
@@ -208,22 +203,22 @@ export default function LandingPage() {
                 </div>
                 <div className="space-y-2 max-w-2xl">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-200">Creative Media Agent</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 font-mono">gemini-2.5-flash</span>
-                    <span className="text-[10px] text-slate-500">Turn 2/3</span>
+                    <span className="text-xs font-bold text-slate-200">Visual Designer</span>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 font-mono">images</span>
+                    <span className="text-[10px] text-slate-500">2 of 4</span>
                   </div>
                   <div className="bg-slate-900/90 border border-slate-800 rounded-2xl rounded-tl-xs p-3.5 text-xs text-slate-300 leading-relaxed">
-                    Hero asset generated with Pollinations AI pipeline:
+                    Banner idea for the campaign:
                     <div className="mt-2.5 rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950">
                       <div className="h-32 bg-gradient-to-tr from-emerald-900/40 via-cyan-900/40 to-slate-900 flex items-center justify-center border-b border-slate-800">
                         <div className="flex items-center gap-3 text-emerald-400">
                           <ImageIcon className="w-6 h-6 animate-pulse" />
-                          <span className="font-mono text-xs text-slate-300">hero_autonomous_workforce_1024x1024.png</span>
+                          <span className="font-mono text-xs text-slate-300">Banner image</span>
                         </div>
                       </div>
                       <div className="px-3 py-1.5 bg-slate-900 flex items-center justify-between text-[11px]">
-                        <span className="text-slate-400">Prompt: "Futuristic holographic AI squad collaborative control room, octane render"</span>
-                        <span className="text-emerald-400 font-semibold font-mono">100% Free · Real-Time</span>
+                        <span className="text-slate-400">A full roof tank at sunrise, blue sky, clean photo</span>
+                        <span className="text-emerald-400 font-semibold font-mono">Example</span>
                       </div>
                     </div>
                   </div>
@@ -236,19 +231,19 @@ export default function LandingPage() {
               <div className="flex items-center gap-4">
                 <span className="flex items-center gap-1.5 text-slate-300 font-medium">
                   <GroqLogo className="w-3.5 h-3.5" />
-                  <span>Groq LLaMA 3.3 (300 T/s)</span>
+                  <span>Groq</span>
                 </span>
                 <span className="hidden sm:inline text-slate-600">|</span>
                 <span className="hidden sm:flex items-center gap-1.5 text-slate-300 font-medium">
                   <GeminiLogo className="w-3.5 h-3.5" />
-                  <span>Gemini 2.5 Flash</span>
+                  <span>Gemini</span>
                 </span>
               </div>
               <Link
                 href="/chat"
                 className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 hover:underline"
               >
-                <span>Open in Full Workspace</span>
+                <span>Open the chat</span>
                 <ArrowRight className="w-3 h-3" />
               </Link>
             </div>
@@ -260,13 +255,13 @@ export default function LandingPage() {
       <section className="py-20 px-6 max-w-7xl mx-auto border-t border-slate-800/80">
         <div className="text-center max-w-3xl mx-auto mb-16">
           <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
-            Core Architecture
+            What you get
           </span>
           <h2 className="text-3xl sm:text-4xl font-extrabold mt-4 mb-4">
-            Engineered for Production AI Teams
+            One place for all your agents
           </h2>
           <p className="text-slate-400 text-sm sm:text-base">
-            Every layer of Abrazy.ai is designed to operate seamlessly without third-party API token extortion or opaque lock-in.
+            Start with ready-made agents, or write your own in a minute.
           </p>
         </div>
 
@@ -277,13 +272,13 @@ export default function LandingPage() {
               <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition">
                 <Users className="w-5 h-5" />
               </div>
-              <h3 className="font-bold text-lg text-slate-100">Multi-Agent Squads</h3>
+              <h3 className="font-bold text-lg text-slate-100">Agents that work together</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Autonomous turn-taking loops where specialist personas communicate sequentially, review each other's outputs, and deliver finished deliverables in a single room.
+                Put up to six agents in one chat. Each one reads what the others wrote and adds its own part.
               </p>
             </div>
             <Link href="/discover" className="mt-6 text-xs font-semibold text-emerald-400 flex items-center gap-1 group-hover:translate-x-0.5 transition">
-              <span>View pre-built squads</span>
+              <span>See the teams</span>
               <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
@@ -294,13 +289,13 @@ export default function LandingPage() {
               <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 group-hover:scale-105 transition">
                 <BrainCircuit className="w-5 h-5" />
               </div>
-              <h3 className="font-bold text-lg text-slate-100">Living 2D Memory Graph</h3>
+              <h3 className="font-bold text-lg text-slate-100">Memory you control</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Interactive D3 physics knowledge graph that maps every user concept, preference, and entity into persistent semantic nodes and weighted relational edges.
+                Agents remember the main points of your chats. See every note on a map and delete any of them.
               </p>
             </div>
             <Link href="/memory" className="mt-6 text-xs font-semibold text-purple-400 flex items-center gap-1 group-hover:translate-x-0.5 transition">
-              <span>Explore memory graph</span>
+              <span>See your memory</span>
               <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
@@ -311,13 +306,13 @@ export default function LandingPage() {
               <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 group-hover:scale-105 transition">
                 <Globe className="w-5 h-5" />
               </div>
-              <h3 className="font-bold text-lg text-slate-100">Free Real-Time Tools</h3>
+              <h3 className="font-bold text-lg text-slate-100">Tools and apps</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Native DuckDuckGo web search, Pollinations AI image generation, and Jina Reader webpage scraper ready out of the box with zero subscription required.
+                Web search, page reading and images are built in. Connect Gmail, Slack, Notion or GitHub, and approve each message before it goes out.
               </p>
             </div>
             <Link href="/chat" className="mt-6 text-xs font-semibold text-cyan-400 flex items-center gap-1 group-hover:translate-x-0.5 transition">
-              <span>Test live tools</span>
+              <span>Try it in chat</span>
               <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
@@ -328,13 +323,13 @@ export default function LandingPage() {
               <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 group-hover:scale-105 transition">
                 <Cpu className="w-5 h-5" />
               </div>
-              <h3 className="font-bold text-lg text-slate-100">Universal BYOK Router</h3>
+              <h3 className="font-bold text-lg text-slate-100">Choose your model</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Switch seamlessly between Groq LLaMA 3.3, Google Gemini 2.5 Flash, Anthropic Claude 3.5 Sonnet, and OpenAI GPT-4o with optional dynamic custom key overrides.
+                Use the models we provide, or add your own key for Groq, Gemini, OpenAI or Claude.
               </p>
             </div>
             <Link href="/settings" className="mt-6 text-xs font-semibold text-amber-400 flex items-center gap-1 group-hover:translate-x-0.5 transition">
-              <span>Configure API keys</span>
+              <span>Add your key</span>
               <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
@@ -347,10 +342,10 @@ export default function LandingPage() {
           <div className="absolute right-0 top-0 w-96 h-96 bg-emerald-500/5 blur-3xl pointer-events-none" />
           <div className="max-w-2xl space-y-4 mb-8">
             <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
-              Ready to deploy your first autonomous squad?
+              Where do you want to start?
             </h2>
             <p className="text-slate-400 text-sm">
-              Launch into the full workspace or jump directly into our pre-engineered modules:
+              All of it works in your browser.
             </p>
           </div>
 
@@ -362,14 +357,14 @@ export default function LandingPage() {
               <div>
                 <span className="text-xs font-bold text-emerald-400 flex items-center gap-1 mb-1">
                   <Bot className="w-4 h-4" />
-                  <span>Main Chat Room</span>
+                  <span>Chat</span>
                 </span>
                 <p className="text-xs text-slate-300">
-                  Full multi-agent room with WhatsApp wallpaper & live tool execution.
+                  Ask one agent, or a whole group.
                 </p>
               </div>
               <span className="mt-4 text-[11px] font-semibold text-slate-400 group-hover:text-white flex items-center gap-1">
-                Launch Workspace <ArrowRight className="w-3 h-3" />
+                Open chat <ArrowRight className="w-3 h-3" />
               </span>
             </Link>
 
@@ -380,14 +375,14 @@ export default function LandingPage() {
               <div>
                 <span className="text-xs font-bold text-amber-400 flex items-center gap-1 mb-1">
                   <Zap className="w-4 h-4" />
-                  <span>Automations & Cron</span>
+                  <span>Automations</span>
                 </span>
                 <p className="text-xs text-slate-300">
-                  Daily morning briefs, Python video production, and industry monitors.
+                  Daily briefs, news about your market, weekly plans.
                 </p>
               </div>
               <span className="mt-4 text-[11px] font-semibold text-slate-400 group-hover:text-white flex items-center gap-1">
-                Manage Automations <ArrowRight className="w-3 h-3" />
+                Open automations <ArrowRight className="w-3 h-3" />
               </span>
             </Link>
 
@@ -398,14 +393,14 @@ export default function LandingPage() {
               <div>
                 <span className="text-xs font-bold text-cyan-400 flex items-center gap-1 mb-1">
                   <Users className="w-4 h-4" />
-                  <span>Squad Marketplace</span>
+                  <span>Agents and teams</span>
                 </span>
                 <p className="text-xs text-slate-300">
-                  Browse, clone, and deploy specialized engineering and content squads.
+                  Engineering, marketing, finance, legal and more.
                 </p>
               </div>
               <span className="mt-4 text-[11px] font-semibold text-slate-400 group-hover:text-white flex items-center gap-1">
-                Browse Directory <ArrowRight className="w-3 h-3" />
+                Browse <ArrowRight className="w-3 h-3" />
               </span>
             </Link>
           </div>
@@ -418,15 +413,11 @@ export default function LandingPage() {
           <div className="flex items-center gap-3">
             <span className="font-bold text-slate-300">Abrazy.ai</span>
             <span>·</span>
-            <span>Enterprise Multi-Agent Operating System</span>
+            <span>AI agents that work together</span>
           </div>
 
           <div className="flex items-center gap-6">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-              <span className="text-emerald-400 font-medium">All Engine Services Operational</span>
-            </div>
-            <span>© 2026 Abrazy.ai Inc.</span>
+            <span>© 2026 Abrazy.ai</span>
           </div>
         </div>
       </footer>

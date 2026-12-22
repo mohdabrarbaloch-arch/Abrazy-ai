@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "../../../lib/api";
+import { pageAfterLogin, rememberNext, saveSession } from "@/lib/session";
 import Link from "next/link";
 import { useGoogleLogin } from "@react-oauth/google";
 
@@ -11,6 +12,7 @@ export default function LoginPage() {
   // Allow scroll on auth page
   useEffect(() => {
     document.body.classList.add("auth-page");
+    rememberNext(new URLSearchParams(window.location.search).get("next"));
     return () => document.body.classList.remove("auth-page");
   }, []);
 
@@ -35,28 +37,9 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      if (mode === "signup") {
-        await api.register({ email, password, full_name: fullName });
-        const r = await api.login({ email, password });
-        localStorage.setItem("token", r.access_token);
-        if (r.refresh_token) localStorage.setItem("refresh_token", r.refresh_token);
-        router.push("/onboarding");
-      } else {
-        const r = await api.login({ email, password });
-        localStorage.setItem("token", r.access_token);
-        if (r.refresh_token) localStorage.setItem("refresh_token", r.refresh_token);
-        // Check onboarding status
-        try {
-          const user: any = await api.me();
-          if (user?.user_metadata?.onboarding_complete === true) {
-            router.push("/chat");
-          } else {
-            router.push("/onboarding");
-          }
-        } catch {
-          router.push("/onboarding");
-        }
-      }
+      if (mode === "signup") await api.register({ email, password, full_name: fullName });
+      saveSession(await api.login({ email, password }));
+      router.push(await pageAfterLogin());
     } catch (e: any) {
       setErr(e.message || "Something went wrong. Please check your credentials.");
     } finally {
@@ -92,21 +75,8 @@ export default function LoginPage() {
       setSocialLoading("google");
       try {
         // The backend checks this token with Google and signs the user in or up
-        const r = await api.googleLogin(tokenResponse.access_token);
-        localStorage.setItem("token", r.access_token);
-        if (r.refresh_token) localStorage.setItem("refresh_token", r.refresh_token);
-
-        // Check onboarding status
-        try {
-          const me = await api.me() as any;
-          if (me?.user_metadata?.onboarding_complete) {
-            router.push("/chat");
-          } else {
-            router.push("/onboarding");
-          }
-        } catch {
-          router.push("/onboarding");
-        }
+        saveSession(await api.googleLogin(tokenResponse.access_token));
+        router.push(await pageAfterLogin());
       } catch (e: any) {
         setErr(e.message || "Google sign-in failed");
       } finally {
@@ -121,15 +91,6 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen bg-[#f8f9fa] flex items-center justify-center p-4 relative">
-      {/* Language selector — decorative */}
-      <div className="absolute top-4 right-4 flex items-center gap-1.5 text-sm text-gray-600 bg-white border border-gray-200 rounded-full px-3 py-1.5 shadow-sm select-none">
-        <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="10" strokeWidth="1.5" />
-          <path strokeLinecap="round" strokeWidth="1.5" d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" />
-        </svg>
-        <span className="font-medium">EN</span>
-      </div>
-
       {/* Card */}
       <div className="w-full max-w-md bg-white rounded-[12px] shadow-lg p-8 space-y-5">
         {/* Title */}
@@ -154,6 +115,8 @@ export default function LoginPage() {
         )}
 
         {/* Continue with Google */}
+        {process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID && (
+          <>
         <button
           type="button"
           disabled={socialLoading !== null}
@@ -173,76 +136,14 @@ export default function LoginPage() {
           <span>Continue with Google</span>
         </button>
 
-        {/* 4 icon-only social buttons (decorative) */}
-        <div className="flex items-center justify-center gap-3">
-          {/* Apple */}
-          <button
-            type="button"
-            title="Coming soon"
-            className="w-12 h-12 flex items-center justify-center border border-gray-200 bg-white rounded-xl opacity-50 cursor-not-allowed"
-          >
-            <svg className="w-5 h-5 text-gray-800" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.7 9.05 7.4c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 3.99zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
-            </svg>
-          </button>
-          {/* Microsoft */}
-          <button
-            type="button"
-            title="Coming soon"
-            className="w-12 h-12 flex items-center justify-center border border-gray-200 bg-white rounded-xl opacity-50 cursor-not-allowed"
-          >
-            <svg className="w-5 h-5" viewBox="0 0 21 21" fill="none">
-              <rect x="1" y="1" width="9" height="9" fill="#F25022" />
-              <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
-              <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
-              <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
-            </svg>
-          </button>
-          {/* Facebook */}
-          <button
-            type="button"
-            title="Coming soon"
-            className="w-12 h-12 flex items-center justify-center border border-gray-200 bg-white rounded-xl opacity-50 cursor-not-allowed"
-          >
-            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="#1877F2">
-              <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-            </svg>
-          </button>
-          {/* Slack */}
-          <button
-            type="button"
-            title="Coming soon"
-            className="w-12 h-12 flex items-center justify-center border border-gray-200 bg-white rounded-xl opacity-50 cursor-not-allowed"
-          >
-            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none">
-              <path d="M5.042 15.165a2.528 2.528 0 01-2.52 2.52 2.528 2.528 0 01-2.52-2.52 2.528 2.528 0 012.52-2.52h2.52v2.52zM6.313 15.165a2.528 2.528 0 012.52-2.52 2.528 2.528 0 012.52 2.52v6.313a2.528 2.528 0 01-2.52 2.52 2.528 2.528 0 01-2.52-2.52v-6.313zM8.833 5.042a2.528 2.528 0 01-2.52-2.52 2.528 2.528 0 012.52-2.52 2.528 2.528 0 012.52 2.52v2.52h-2.52zM8.833 6.313a2.528 2.528 0 012.52 2.52 2.528 2.528 0 01-2.52 2.52H2.52A2.528 2.528 0 010 8.833a2.528 2.528 0 012.52-2.52h6.313zM18.956 8.833a2.528 2.528 0 012.52-2.52 2.528 2.528 0 012.52 2.52 2.528 2.528 0 01-2.52 2.52h-2.52v-2.52zM17.688 8.833a2.528 2.528 0 01-2.52 2.52 2.528 2.528 0 01-2.52-2.52V2.52A2.528 2.528 0 0115.168 0a2.528 2.528 0 012.52 2.52v6.313zM15.168 18.956a2.528 2.528 0 012.52 2.52 2.528 2.528 0 01-2.52 2.52 2.528 2.528 0 01-2.52-2.52v-2.52h2.52zM15.168 17.688a2.528 2.528 0 01-2.52-2.52 2.528 2.528 0 012.52-2.52h6.313a2.528 2.528 0 012.52 2.52 2.528 2.528 0 01-2.52 2.52h-6.313z" fill="#E01E5A" />
-            </svg>
-          </button>
-        </div>
-
         {/* OR Divider */}
         <div className="flex items-center gap-3">
           <div className="flex-1 h-px bg-gray-200" />
           <span className="text-xs font-medium text-gray-400 uppercase tracking-widest">OR</span>
           <div className="flex-1 h-px bg-gray-200" />
         </div>
-
-        {/* Email / Phone pill tabs */}
-        <div className="flex items-center gap-2 p-1 bg-gray-100 rounded-full w-fit mx-auto">
-          <button
-            type="button"
-            className="px-5 py-1.5 text-sm font-medium rounded-full bg-gray-900 text-white transition-all"
-          >
-            Email
-          </button>
-          <button
-            type="button"
-            title="Coming soon"
-            className="px-5 py-1.5 text-sm font-medium rounded-full text-gray-500 opacity-50 cursor-not-allowed transition-all"
-          >
-            Phone
-          </button>
-        </div>
+          </>
+        )}
 
         {/* Email form */}
         <form onSubmit={handleSubmit} className="space-y-3">
@@ -335,14 +236,6 @@ export default function LoginPage() {
               </button>
             </>
           )}
-        </p>
-
-        {/* Terms */}
-        <p className="text-center text-[11px] text-gray-400 border-t border-gray-100 pt-4">
-          By continuing, you agree to our{" "}
-          <a href="/terms" className="text-[#1a7f4b] hover:underline font-medium">Terms of Service</a>
-          {" "}and{" "}
-          <a href="/privacy" className="text-[#1a7f4b] hover:underline font-medium">Privacy Policy</a>
         </p>
       </div>
     </div>

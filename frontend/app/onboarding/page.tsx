@@ -9,15 +9,6 @@ function randomSeed(): string {
   return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 }
 
-function decodeJwtName(token: string): string {
-  try {
-    const payload = JSON.parse(atob(token.split(".")[1]));
-    return payload.full_name || payload.name || "";
-  } catch {
-    return "";
-  }
-}
-
 // ── data maps ────────────────────────────────────────────────────────────────
 
 const INDUSTRIES = [
@@ -222,6 +213,7 @@ export default function OnboardingPage() {
 
   const [step, setStep] = useState(1);
   const [finishLoading, setFinishLoading] = useState(false);
+  const [finishError, setFinishError] = useState("");
 
   // step 1
   const [industry, setIndustry] = useState<Industry | null>(null);
@@ -237,16 +229,13 @@ export default function OnboardingPage() {
   // step 4
   const [avatarSeed, setAvatarSeed] = useState(randomSeed);
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[0]);
-  const [agentName, setAgentName] = useState(() => {
-    if (typeof window !== "undefined") {
-      const t = localStorage.getItem("token");
-      if (t) {
-        const name = decodeJwtName(t);
-        if (name) return `${name.split(" ")[0]}'s Personal Agent`;
-      }
-    }
-    return "Your Personal Agent";
-  });
+  const [agentName, setAgentName] = useState("My Assistant");
+  useEffect(() => {
+    api.me().then((me) => {
+      const first = me.full_name?.trim().split(/\s+/)[0];
+      if (first) setAgentName(`${first}'s Assistant`);
+    }).catch(() => {});
+  }, []);
 
   function toggleApp(id: string) {
     setConnectedApps((prev) => {
@@ -270,22 +259,38 @@ export default function OnboardingPage() {
 
   async function handleFinish() {
     setFinishLoading(true);
+    setFinishError("");
     try {
+      const name = agentName.trim() || "My Personal Agent";
+      const about = [
+        role && `They work as: ${role}.`,
+        industry && `Their field: ${industry}.`,
+        selectedTasks.length > 0 && `They want help with: ${selectedTasks.join("; ")}.`,
+        selectedRoutines.length > 0 && `Regular work: ${selectedRoutines.join("; ")}.`,
+      ].filter(Boolean).join(" ");
+      const agent = await api.createAgent({
+        name,
+        category: "Life",
+        description: "Ask me anything about your work or daily life.",
+        avatar: `https://api.dicebear.com/7.x/bottts/svg?seed=${avatarSeed}&backgroundColor=${avatarColor.replace("#", "")}`,
+        tools: ["web_search", "read_url", "image_generate"],
+        system_prompt: `You are ${name}, the user's personal assistant. ${about} Reply in the language they write in, be clear and practical, and say so when you do not know something.`,
+      });
       await api.updateProfile({
         user_metadata: {
           industry,
           role,
-          connected_apps: Array.from(connectedApps),
+          apps_used: Array.from(connectedApps),
           selected_tasks: selectedTasks,
           selected_routines: selectedRoutines,
-          avatar_config: { seed: avatarSeed, color: avatarColor, name: agentName },
+          personal_agent_id: agent.id,
           onboarding_complete: true,
         },
       });
-    } catch (e) {
-      console.error("Onboarding save error:", e);
-    } finally {
-      router.push("/chat");
+      router.push(`/chat?agentId=${agent.id}&agentName=${encodeURIComponent(name)}`);
+    } catch (e: any) {
+      setFinishError(e.message);
+      setFinishLoading(false);
     }
   }
 
@@ -367,8 +372,8 @@ export default function OnboardingPage() {
         {step === 2 && (
           <div className="p-6 space-y-5">
             <div className="text-center">
-              <h2 className="text-xl font-bold text-gray-900">Connect the apps you use</h2>
-              <p className="text-sm text-gray-500 mt-1">We'll use these to help automate your workflows</p>
+              <h2 className="text-xl font-bold text-gray-900">Which apps do you use?</h2>
+              <p className="text-sm text-gray-500 mt-1">Choose any. You connect them later, from the chat.</p>
             </div>
 
             {/* Highly recommended */}
@@ -387,7 +392,7 @@ export default function OnboardingPage() {
                   </div>
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-800">Gmail</p>
-                    <p className="text-xs text-gray-500">Read &amp; send emails</p>
+                    <p className="text-xs text-gray-500">Send emails you approve</p>
                   </div>
                   <button
                     type="button"
@@ -398,7 +403,7 @@ export default function OnboardingPage() {
                         : "text-[#1a7f4b] border-[#1a7f4b] hover:bg-[#1a7f4b]/5"
                     }`}
                   >
-                    {connectedApps.has("gmail") ? "✓ Connected" : "+ Connect"}
+                    {connectedApps.has("gmail") ? "✓ I use it" : "+ Add"}
                   </button>
                 </div>
 
@@ -415,7 +420,7 @@ export default function OnboardingPage() {
                   </div>
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-800">Google Calendar</p>
-                    <p className="text-xs text-gray-500">Schedule &amp; manage events</p>
+                    <p className="text-xs text-gray-500">Coming soon</p>
                   </div>
                   <button
                     type="button"
@@ -426,7 +431,7 @@ export default function OnboardingPage() {
                         : "text-[#1a7f4b] border-[#1a7f4b] hover:bg-[#1a7f4b]/5"
                     }`}
                   >
-                    {connectedApps.has("google-calendar") ? "✓ Connected" : "+ Connect"}
+                    {connectedApps.has("google-calendar") ? "✓ I use it" : "+ Add"}
                   </button>
                 </div>
               </div>
@@ -594,7 +599,7 @@ export default function OnboardingPage() {
           <div className="p-6 space-y-5">
             <div className="text-center">
               <h2 className="text-xl font-bold text-gray-900">Customize your Personal Agent</h2>
-              <p className="text-sm text-gray-500 mt-1">Give your AI companion a look &amp; name</p>
+              <p className="text-sm text-gray-500 mt-1">Give your assistant a look and a name</p>
             </div>
 
             <div className="flex flex-col md:flex-row gap-6">
@@ -644,7 +649,7 @@ export default function OnboardingPage() {
                     value={agentName}
                     onChange={(e) => setAgentName(e.target.value)}
                     className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-[#1a7f4b] focus:ring-2 focus:ring-[#1a7f4b]/20 transition-all"
-                    placeholder="Your Personal Agent"
+                    placeholder="My Assistant"
                   />
                 </div>
               </div>
@@ -669,7 +674,7 @@ export default function OnboardingPage() {
         <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg px-6 py-3 flex items-center justify-between z-10">
           <div className="flex items-center gap-2 text-sm text-gray-600">
             <span className="text-xl">🤖</span>
-            <span className="font-medium">Ready when you are</span>
+            <span className={`font-medium ${finishError ? "text-red-600" : ""}`}>{finishError || "Ready when you are"}</span>
           </div>
           <button
             type="button"

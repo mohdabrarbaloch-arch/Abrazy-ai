@@ -49,25 +49,11 @@ export default function ActionHubModal({ isOpen, onClose, onActionSelect }: Acti
       iconComponent: FileUp,
     },
     {
-      id: "upload_image",
-      name: "Upload Image",
-      description: "Add design mockups, diagrams, or screenshots to your conversation",
-      category: "media",
-      iconComponent: ImageIcon,
-    },
-    {
       id: "record_audio",
       name: "Record Voice Note",
       description: "Dictate voice prompt with automatic Urdu/English transcription",
       category: "media",
       iconComponent: Mic,
-    },
-    {
-      id: "record_video",
-      name: "Record Video Clip",
-      description: "Screen record or camera message for multimodal AI analysis",
-      category: "media",
-      iconComponent: Video,
     },
     // Template Actions
     {
@@ -119,13 +105,6 @@ export default function ActionHubModal({ isOpen, onClose, onActionSelect }: Acti
       description: "Translate high-context text between English, Urdu, and Arabic",
       category: "tool",
       iconComponent: Languages,
-    },
-    {
-      id: "screenshot",
-      name: "Viewport Screenshot",
-      description: "Capture active webpage state and inspect UI layout elements",
-      category: "tool",
-      iconComponent: Camera,
     },
   ];
 

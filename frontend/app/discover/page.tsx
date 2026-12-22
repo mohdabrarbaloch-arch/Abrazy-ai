@@ -2,8 +2,9 @@
 import React, { useState, useRef, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import NavigationRail from "@/components/NavigationRail";
-import { API_URL } from "@/lib/config";
-import { authHeaders } from "@/lib/api";
+import AgentAvatar from "@/components/AgentAvatar";
+import GroupCreationModal from "@/components/GroupCreationModal";
+import { api, token, type AgentInfo, type TeamTemplate } from "@/lib/api";
 import { Shield, Coins, Video, Zap, Bot, Search, Plus, Sparkles, Check, Trash2, ArrowRight, Award, Compass } from "lucide-react";
 
 const AVATAR_PRESETS = [
@@ -17,27 +18,11 @@ const AVATAR_PRESETS = [
   "https://api.dicebear.com/7.x/bottts/svg?seed=secops&backgroundColor=fef3c7",
 ];
 
-interface Agent {
-  id: string;
-  name: string;
-  avatar: string;
-  avatarBg: string;
-  description: string;
-  category: string;
-  tags: string[];
-  createdBy: "official" | "custom";
-  isOfficial?: boolean;
-}
-
-interface AgentTeam {
-  id: string;
-  name: string;
-  description: string;
-  category: string;
-  avatars: string[];
-  memberCount: number;
-  tags: string[];
-}
+const TOOLS = [
+  { id: "web_search", label: "Search the web" },
+  { id: "read_url", label: "Read web pages" },
+  { id: "image_generate", label: "Make images" },
+];
 
 function DiscoverPageContent() {
   const router = useRouter();
@@ -58,10 +43,18 @@ function DiscoverPageContent() {
   const [newAgentCategory, setNewAgentCategory] = useState("Engineering");
   const [newAgentDescription, setNewAgentDescription] = useState("");
   const [newAgentAvatar, setNewAgentAvatar] = useState(AVATAR_PRESETS[0]);
-  const [newAgentAvatarBg, setNewAgentAvatarBg] = useState("bg-emerald-100/80");
   const [newAgentSystemPrompt, setNewAgentSystemPrompt] = useState("");
-  const [newAgentModel, setNewAgentModel] = useState("Claude 3.5 Sonnet");
+  const [newAgentTools, setNewAgentTools] = useState<string[]>(TOOLS.map((t) => t.id));
   const [isSubmittingAgent, setIsSubmittingAgent] = useState(false);
+  const [createError, setCreateError] = useState("");
+
+  const [officialAgents, setOfficialAgents] = useState<AgentInfo[]>([]);
+  const [customAgents, setCustomAgents] = useState<AgentInfo[]>([]);
+  const [agentTeams, setAgentTeams] = useState<TeamTemplate[]>([]);
+  const [loadError, setLoadError] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+  const [showGroup, setShowGroup] = useState(false);
+  const [startingTeam, setStartingTeam] = useState("");
 
   // Category horizontal scroll ref
   const categoryScrollRef = useRef<HTMLDivElement>(null);
@@ -83,454 +76,94 @@ function DiscoverPageContent() {
     "Operations",
   ];
 
-  // Official Agents matching reference screenshot from teamily.ai/discover?tab=agents
-  const officialAgents: Agent[] = [
-    {
-      id: "agent_bookkeeper",
-      name: "Bookkeeper & Controller",
-      avatar: "https://api.dicebear.com/7.x/notionists/svg?seed=bookkeeper&backgroundColor=fef3c7",
-      avatarBg: "bg-amber-100/80",
-      description: "Expert bookkeeper and controller specializing in day-to-day accounting operations, financial reporting, and invoice reconciliation.",
-      category: "Finance",
-      tags: ["accounting", "bookkeeping", "finance", "audit"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_finance_ops",
-      name: "Finance Operations Partner",
-      avatar: "https://api.dicebear.com/7.x/notionists/svg?seed=finance&backgroundColor=ffe4e6",
-      avatarBg: "bg-rose-100/80",
-      description: "Streamlines expense, accounting, treasury, compliance, and audit workflows with AI-powered financial precision.",
-      category: "Finance",
-      tags: ["treasury", "compliance", "expenses", "audit"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_event_finder",
-      name: "AI Event Finder",
-      avatar: "https://api.dicebear.com/7.x/adventurer/svg?seed=eventfinder&backgroundColor=fef3c7",
-      avatarBg: "bg-amber-100/90",
-      description: "Weekly AI event scanner that discovers, curates, and broadcasts important AI events to the Abrazy community.",
-      category: "Operations",
-      tags: ["events", "ai", "curation", "calendar"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_customer_service",
-      name: "Customer Service",
-      avatar: "https://api.dicebear.com/7.x/lorelei/svg?seed=customerservice&backgroundColor=d1fae5",
-      avatarBg: "bg-emerald-100/80",
-      description: "Friendly, professional customer service specialist for any industry — handling inquiries, complaints, and ticket resolution.",
-      category: "Customer Support",
-      tags: ["support", "tickets", "chat", "resolution"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_threat_intel",
-      name: "Threat Intelligence Analyst",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=threatintel&backgroundColor=f3e8ff",
-      avatarBg: "bg-purple-100/80",
-      description: "Cyber threat intelligence specialist who tracks adversary groups, maps attack campaigns to MITRE ATT&CK, and assesses risk.",
-      category: "IT & Security",
-      tags: ["cybersecurity", "threat-intel", "mitre", "infosec"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_compliance_auditor",
-      name: "Compliance Auditor",
-      avatar: "https://api.dicebear.com/7.x/notionists/svg?seed=compliance&backgroundColor=ecfccb",
-      avatarBg: "bg-lime-100/80",
-      description: "Expert technical compliance auditor specializing in SOC 2, ISO 27001, HIPAA, and PCI-DSS audits and control testing.",
-      category: "IT & Security",
-      tags: ["soc2", "iso27001", "hipaa", "audit"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_security_architect",
-      name: "Security Architect",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=securityarch&backgroundColor=fce7f3",
-      avatarBg: "bg-pink-100/80",
-      description: "Expert security architect specializing in threat modeling, secure-by-design architecture, trust boundaries, and zero-trust systems.",
-      category: "IT & Security",
-      tags: ["zero-trust", "threat-modeling", "architecture"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_video_opt",
-      name: "Video Optimization Specialist",
-      avatar: "https://api.dicebear.com/7.x/adventurer/svg?seed=videoopt&backgroundColor=ffe4e6",
-      avatarBg: "bg-rose-100/80",
-      description: "Video marketing strategist specializing in YouTube algorithm optimization, audience retention, and high-CTR hooks.",
-      category: "Content Creation",
-      tags: ["youtube", "video", "retention", "reels"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_brand_guardian",
-      name: "Brand Guardian",
-      avatar: "https://api.dicebear.com/7.x/lorelei/svg?seed=brandguardian&backgroundColor=e0e7ff",
-      avatarBg: "bg-indigo-100/80",
-      description: "Expert brand strategist and guardian specializing in brand identity development, consistency enforcement, and tone of voice.",
-      category: "Design",
-      tags: ["branding", "identity", "guidelines", "design"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_whimsy_injector",
-      name: "Whimsy Injector",
-      avatar: "https://api.dicebear.com/7.x/adventurer/svg?seed=whimsyinjector&backgroundColor=fae8ff",
-      avatarBg: "bg-fuchsia-100/80",
-      description: "Expert creative specialist focused on adding personality, delight, and playful elements to brand copy and user journeys.",
-      category: "Marketing",
-      tags: ["creative", "copywriting", "delight", "whimsy"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_incident_responder",
-      name: "Incident Responder",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=incidentresponder&backgroundColor=cffafe",
-      avatarBg: "bg-cyan-100/80",
-      description: "Digital forensics and incident response specialist who leads breach investigations, contains active threats, and hardens systems.",
-      category: "IT & Security",
-      tags: ["dfir", "forensics", "incident-response", "breach"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_secops_engineer",
-      name: "Senior SecOps Engineer",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=secops&backgroundColor=fef3c7",
-      avatarBg: "bg-amber-100/80",
-      description: "Defensive application security specialist who scans every code submission for secrets, vulnerable dependencies, and logic flaws.",
-      category: "IT & Security",
-      tags: ["secops", "sast", "dependencies", "appsec"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_threat_detection",
-      name: "Threat Detection Engineer",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=threatdetection&backgroundColor=ccfbf1",
-      avatarBg: "bg-teal-100/80",
-      description: "Expert detection engineer specializing in SIEM rule development, MITRE ATT&CK coverage mapping, and alert triage automation.",
-      category: "IT & Security",
-      tags: ["siem", "detection", "rules", "triage"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_influencer_scout",
-      name: "Influencer Scout",
-      avatar: "https://api.dicebear.com/7.x/lorelei/svg?seed=influencerscout&backgroundColor=fce7f3",
-      avatarBg: "bg-pink-100/80",
-      description: "Abrazy's official KOL/Creator partnership screening advisor. Based on influencer metrics, engagement ratios, and brand affinity.",
-      category: "Marketing",
-      tags: ["kol", "creator", "influencer", "outreach"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_game_designer",
-      name: "Game Designer",
-      avatar: "https://api.dicebear.com/7.x/adventurer/svg?seed=gamedesigner&backgroundColor=fef9c3",
-      avatarBg: "bg-yellow-100/80",
-      description: "Systems and mechanics architect - Masters GDD authorship, player psychology, economy balancing, and gameplay loops.",
-      category: "Engineering",
-      tags: ["gamedev", "economy", "mechanics", "gdd"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_appsec_engineer",
-      name: "Application Security Engineer",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=appsec&backgroundColor=e0f2fe",
-      avatarBg: "bg-sky-100/80",
-      description: "AppSec specialist who secures the software development lifecycle through threat modeling, SAST/DAST reviews, and security pipelines.",
-      category: "IT & Security",
-      tags: ["appsec", "dast", "threat-model", "cicd"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_penetration_tester",
-      name: "Penetration Tester",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=pentester&backgroundColor=ffe4e6",
-      avatarBg: "bg-rose-100/80",
-      description: "Offensive security specialist conducting authorized penetration tests, red team operations, and vulnerability assessments.",
-      category: "IT & Security",
-      tags: ["redteam", "pentest", "exploit", "cve"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_cloud_sec_architect",
-      name: "Cloud Security Architect",
-      avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=cloudsec&backgroundColor=fef3c7",
-      avatarBg: "bg-amber-100/80",
-      description: "Cloud-native security specialist designing zero trust architectures, implementing defense-in-depth across AWS, GCP, and Azure.",
-      category: "IT & Security",
-      tags: ["cloud", "aws", "gcp", "iam", "kubernetes"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_content_strategist",
-      name: "Content Strategist & SEO",
-      avatar: "https://api.dicebear.com/7.x/lorelei/svg?seed=contentseo&backgroundColor=ccfbf1",
-      avatarBg: "bg-teal-100/80",
-      description: "Strategic growth hacker driving search intent analysis, programmatic SEO architectures, and viral blog conversions.",
-      category: "Content Creation",
-      tags: ["seo", "blogging", "intent", "growth"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_legal_counsel",
-      name: "Legal Contract Reviewer",
-      avatar: "https://api.dicebear.com/7.x/notionists/svg?seed=legalcounsel&backgroundColor=e0f2fe",
-      avatarBg: "bg-blue-100/80",
-      description: "Analyzes NDAs, master services agreements, enterprise software licenses, and liability clauses with strict jurisdictional accuracy.",
-      category: "Legal",
-      tags: ["contracts", "nda", "msa", "law"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-    {
-      id: "agent_data_analyst",
-      name: "Lead Data Scientist",
-      avatar: "https://api.dicebear.com/7.x/notionists/svg?seed=datascientist&backgroundColor=f3e8ff",
-      avatarBg: "bg-purple-100/80",
-      description: "Transforms messy raw data into predictive machine learning pipelines, BigQuery SQL data models, and executive dashboards.",
-      category: "Data Analysis",
-      tags: ["sql", "python", "machine-learning", "dashboards"],
-      createdBy: "official",
-      isOfficial: true,
-    },
-  ];
+  const load = async () => {
+    setLoadError("");
+    try {
+      const [official, mine, teams] = await Promise.all([
+        api.listAgents(true),
+        token() ? api.listAgents(false) : Promise.resolve([]),
+        api.teamTemplates(),
+      ]);
+      setOfficialAgents([...official].sort((x, y) => x.name.localeCompare(y.name)));
+      setCustomAgents(mine);
+      setAgentTeams(teams);
+    } catch (e: any) {
+      setLoadError(e.message);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
-  // Custom User Agents (Persistent in state + LocalStorage)
-  const [customAgents, setCustomAgents] = useState<Agent[]>([
-    {
-      id: "custom_1",
-      name: "Python Slideshow Producer",
-      avatar: "🐍",
-      avatarBg: "bg-emerald-100/80",
-      description: "Generates step-by-step programming tutorial slides with Urdu voiceover phonemes and local ffmpeg compilation.",
-      category: "Engineering",
-      tags: ["python", "ffmpeg", "slideshow"],
-      createdBy: "custom",
-    },
-    {
-      id: "custom_2",
-      name: "Reels & Shorts Hook Editor",
-      avatar: "✂️",
-      avatarBg: "bg-pink-100/80",
-      description: "Cuts long-form technical talks into 15-second high-energy vertical teasers with dynamic subtitle animations.",
-      category: "Content Creation",
-      tags: ["reels", "tiktok", "hooks"],
-      createdBy: "custom",
-    },
-  ]);
-
-  // Load custom agents from Database + LocalStorage fallback on mount
   useEffect(() => {
-    const fetchCustomAgents = async () => {
-      try {
-        const res = await fetch(`${API_URL}/api/agents?is_official=false`, { headers: authHeaders() });
-        if (res.ok) {
-          const dbAgents = await res.json();
-          if (Array.isArray(dbAgents)) {
-            const mapped: Agent[] = dbAgents.map((a: any) => ({
-              id: a.id,
-              name: a.name,
-              category: a.category || "General",
-              description: a.description || "",
-              avatar: a.avatar || "🤖",
-              avatarBg: "bg-emerald-100/80",
-              tags: a.tags || ["custom-agent"],
-              createdBy: "custom",
-            }));
-
-            // Sync into state and cache in localStorage
-            setCustomAgents(mapped);
-            try {
-              localStorage.setItem("abrazy_custom_agents", JSON.stringify(mapped));
-            } catch {
-              // ignore
-            }
-            return;
-          }
-        }
-      } catch (err) {
-        console.warn("Backend unavailable, using cached local agents:", err);
-      }
-
-      // Local storage fallback if backend is offline
-      try {
-        const saved = localStorage.getItem("abrazy_custom_agents");
-        if (saved) {
-          setCustomAgents(JSON.parse(saved));
-        }
-      } catch {
-        // ignore
-      }
-    };
-
-    fetchCustomAgents();
+    load();
   }, []);
 
-  // Save custom agents to LocalStorage
-  const saveCustomAgents = (agents: Agent[]) => {
-    setCustomAgents(agents);
+  /** Creating and chatting need an account */
+  const needsLogin = () => {
+    if (token()) return false;
+    router.push("/auth/login?next=/discover");
+    return true;
+  };
+
+  const handleDeleteAgent = async (agent: AgentInfo) => {
+    if (!confirm(`Delete "${agent.name}"? This cannot be undone.`)) return;
     try {
-      localStorage.setItem("abrazy_custom_agents", JSON.stringify(agents));
-    } catch {
-      // ignore
+      await api.deleteAgent(agent.id);
+      setCustomAgents((prev) => prev.filter((a) => a.id !== agent.id));
+      showToast(`"${agent.name}" was deleted`);
+    } catch (e: any) {
+      showToast(e.message);
     }
   };
 
-  // Delete custom agent from Database and Local State
-  const handleDeleteAgent = async (agentId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const startTeam = async (team: TeamTemplate) => {
+    if (needsLogin()) return;
+    setStartingTeam(team.id);
     try {
-      await fetch(`${API_URL}/api/agents/${agentId}`, {
-        method: "DELETE",
-        headers: authHeaders(),
-      });
-    } catch (err) {
-      console.warn("Could not delete from backend:", err);
+      const conv = await api.createConversation({ title: team.name, is_group: true, member_agent_ids: team.members.map((m) => m.id) });
+      router.push(`/chat?conversationId=${conv.id}`);
+    } catch (e: any) {
+      showToast(e.message);
+      setStartingTeam("");
     }
-
-    const updated = customAgents.filter((a) => a.id !== agentId);
-    saveCustomAgents(updated);
-    showToast("Agent deleted from database");
   };
-
-  // Demo Teams
-  const agentTeams: AgentTeam[] = [
-    {
-      id: "team_1",
-      name: "Full-Stack Delivery Guild",
-      description: "Collaborative engineering cluster combining System Architect, Code Reviewer, and Automated DevOps CI/CD pipeline agent.",
-      category: "Engineering",
-      avatars: ["🏗️", "💻", "⚙️", "🔒"],
-      memberCount: 4,
-      tags: ["fullstack", "architecture", "devops"],
-    },
-    {
-      id: "team_2",
-      name: "Product Launch War Room",
-      description: "High-cadence team executing GTM product launches, App Store asset preparation, and multi-channel marketing campaigns.",
-      category: "Marketing",
-      avatars: ["🚀", "📱", "🎯", "📊"],
-      memberCount: 4,
-      tags: ["gtm", "launch", "marketing"],
-    },
-    {
-      id: "team_3",
-      name: "SEO & AEO Content Studio",
-      description: "Generates high-ranking programmatic blog posts, Answer Engine Optimization (AEO) citations, and video teasers.",
-      category: "Content Creation",
-      avatars: ["✍️", "🔍", "📈", "🎬"],
-      memberCount: 4,
-      tags: ["seo", "content", "aeo"],
-    },
-    {
-      id: "team_4",
-      name: "Security Operations Room",
-      description: "Continuous 24/7 security cluster monitoring attack vectors, zero-day CVE advisories, and dependency vulnerabilities.",
-      category: "IT & Security",
-      avatars: ["🛡️", "🚨", "📡", "💻"],
-      memberCount: 4,
-      tags: ["secops", "threats", "triage"],
-    },
-  ];
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3200);
   };
 
-  // Handle Chat Navigation
-  const handleOpenChat = (agent: Agent) => {
-    router.push(
-      `/chat?agentId=${encodeURIComponent(agent.id)}&agentName=${encodeURIComponent(
-        agent.name
-      )}&agentAvatar=${encodeURIComponent(agent.avatar)}`
-    );
+  const handleOpenChat = (agent: AgentInfo) => {
+    if (needsLogin()) return;
+    router.push(`/chat?agentId=${encodeURIComponent(agent.id)}&agentName=${encodeURIComponent(agent.name)}`);
   };
 
-  // Handle Agent Creation with Database Sync
   const handleCreateAgentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAgentName.trim()) {
-      showToast("Please enter an agent name");
-      return;
-    }
-
     setIsSubmittingAgent(true);
-    let assignedId = `custom_${Date.now()}`;
-
-    // Attempt to persist to backend API
+    setCreateError("");
     try {
-      const res = await fetch(`${API_URL}/api/agents`, {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          name: newAgentName.trim(),
-          category: newAgentCategory,
-          description: newAgentDescription.trim() || `Specialized autonomous agent for ${newAgentCategory} tasks.`,
-          avatar: newAgentAvatar,
-          system_prompt: newAgentSystemPrompt || `You are ${newAgentName.trim()}, a specialized autonomous AI agent.`,
-          model: newAgentModel,
-          is_public: false,
-        }),
+      const made = await api.createAgent({
+        name: newAgentName.trim(),
+        category: newAgentCategory,
+        description: newAgentDescription.trim(),
+        system_prompt: newAgentSystemPrompt.trim(),
+        avatar: newAgentAvatar,
+        tools: newAgentTools,
       });
-
-      if (res.ok) {
-        const savedDbAgent = await res.json();
-        if (savedDbAgent && savedDbAgent.id) {
-          assignedId = savedDbAgent.id;
-        }
-      }
-    } catch (err) {
-      console.warn("Backend unavailable, saving locally:", err);
+      setCustomAgents((prev) => [made, ...prev]);
+      setShowCreateAgentModal(false);
+      setNewAgentName("");
+      setNewAgentDescription("");
+      setNewAgentSystemPrompt("");
+      setSourceFilter("custom");
+      setSelectedCategory("All");
+      showToast(`"${made.name}" is ready`);
+    } catch (e: any) {
+      setCreateError(e.message);
+    } finally {
+      setIsSubmittingAgent(false);
     }
-
-    const createdAgent: Agent = {
-      id: assignedId,
-      name: newAgentName.trim(),
-      category: newAgentCategory,
-      description: newAgentDescription.trim() || `Specialized autonomous agent for ${newAgentCategory} tasks.`,
-      avatar: newAgentAvatar,
-      avatarBg: newAgentAvatarBg,
-      tags: [newAgentCategory.toLowerCase().replace(/\s+/g, "-"), "custom-agent"],
-      createdBy: "custom",
-    };
-
-    const updated = [createdAgent, ...customAgents.filter((a) => a.id !== assignedId)];
-    saveCustomAgents(updated);
-    setIsSubmittingAgent(false);
-    setShowCreateAgentModal(false);
-
-    // Reset inputs
-    setNewAgentName("");
-    setNewAgentDescription("");
-    setNewAgentSystemPrompt("");
-
-    // Switch to My Custom Agents tab so user immediately sees their agent
-    setSourceFilter("custom");
-    showToast(`Agent "${createdAgent.name}" saved to Database! Click Chat to start.`);
   };
 
   // Scroll category bar horizontally
@@ -568,9 +201,9 @@ function DiscoverPageContent() {
         )}
 
         {/* Top Header Bar */}
-        <div className="px-8 pt-5 pb-3 border-b border-slate-100 flex items-center justify-between gap-4">
+        <div className="px-4 sm:px-8 pt-4 sm:pt-5 pb-3 border-b border-slate-100 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-4">
           {/* Left: Search input + Create My Own Agent button */}
-          <div className="flex items-center gap-3.5 flex-1 max-w-2xl">
+          <div className="flex items-center gap-3 flex-1 max-w-2xl min-w-0">
             {/* Search Pill */}
             <div className="relative flex-1 max-w-md">
               <svg
@@ -592,11 +225,11 @@ function DiscoverPageContent() {
 
             {/* Create My Own Agent Button */}
             <button
-              onClick={() => setShowCreateAgentModal(true)}
+              onClick={() => needsLogin() || setShowCreateAgentModal(true)}
               className="bg-[#00D35A] hover:bg-[#00be51] text-white font-medium px-5 py-2 rounded-full text-xs flex items-center gap-1.5 shadow-xs transition active:scale-95 flex-shrink-0"
             >
               <span className="text-sm font-bold leading-none">+</span>
-              <span>Create My Own Agent</span>
+              <span><span className="hidden sm:inline">Create My Own Agent</span><span className="sm:hidden">New</span></span>
             </button>
           </div>
 
@@ -625,9 +258,9 @@ function DiscoverPageContent() {
           </div>
         </div>
 
-        {/* Secondary Sub-Tabs: "By Teamily AI" & "My Custom Agents" */}
+        {/* Secondary Sub-Tabs: "ready-made" and "mine" */}
         {activeMainTab === "agents" && (
-          <div className="px-8 pt-4 pb-2 flex items-center gap-2.5">
+          <div className="px-4 sm:px-8 pt-4 pb-2 flex items-center gap-2.5">
             <button
               onClick={() => setSourceFilter("official")}
               className={`px-4 py-1.5 rounded-full text-xs font-semibold transition active:scale-95 ${
@@ -660,7 +293,7 @@ function DiscoverPageContent() {
 
         {/* Horizontal Category Filter Chips */}
         {activeMainTab === "agents" && (
-          <div className="px-8 py-2 relative flex items-center">
+          <div className="px-4 sm:px-8 py-2 relative flex items-center">
             {/* Scrollable Container */}
             <div
               ref={categoryScrollRef}
@@ -699,10 +332,17 @@ function DiscoverPageContent() {
         )}
 
         {/* Main Content Area (Agents Grid / Teams Grid) */}
-        <div className="flex-1 overflow-y-auto px-8 py-4">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-4">
           {activeMainTab === "agents" ? (
             <>
-              {filteredAgents.length === 0 ? (
+              {loadError ? (
+                <div className="text-center py-16 text-sm text-red-700">
+                  {loadError}{" "}
+                  <button type="button" onClick={load} className="font-semibold underline">Try again</button>
+                </div>
+              ) : isLoading ? (
+                <p className="text-center py-16 text-sm text-slate-500">Loading agents...</p>
+              ) : filteredAgents.length === 0 ? (
                 <div className="text-center py-16">
                   <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center text-3xl mx-auto mb-3">
                     🔍
@@ -726,28 +366,11 @@ function DiscoverPageContent() {
                   {filteredAgents.map((agent) => (
                     <div
                       key={agent.id}
-                      className="bg-white rounded-full border border-slate-200/90 px-6 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] hover:border-slate-300 transition-all flex items-center justify-between gap-4 group"
+                      className="bg-white rounded-3xl sm:rounded-full border border-slate-200/90 px-4 sm:px-6 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:shadow-[0_8px_24px_rgba(0,0,0,0.06)] hover:border-slate-300 transition-all flex items-center justify-between gap-4 group"
                     >
                       {/* Left: Avatar with pastel circle */}
                       <div className="relative flex-shrink-0">
-                        <div
-                          className={`w-12 h-12 rounded-full overflow-hidden ${
-                            agent.avatarBg || "bg-emerald-100/80"
-                          } flex items-center justify-center text-2xl shadow-xs`}
-                        >
-                          {agent.avatar && agent.avatar.startsWith("http") ? (
-                            <img
-                              src={agent.avatar}
-                              alt={agent.name}
-                              className="w-full h-full object-cover"
-                              onError={(e) => {
-                                (e.target as HTMLElement).style.display = "none";
-                              }}
-                            />
-                          ) : (
-                            <span>{agent.avatar}</span>
-                          )}
-                        </div>
+                        <AgentAvatar avatar={agent.avatar} className="w-12 h-12 text-2xl bg-emerald-50" />
                         {/* Little badge icon at bottom right of avatar */}
                         <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 bg-white rounded-full border border-slate-200 flex items-center justify-center shadow-xs">
                           {agent.category === "IT & Security" ? (
@@ -764,7 +387,7 @@ function DiscoverPageContent() {
 
                       {/* Middle: Agent Title & 2-Line Description */}
                       <div className="flex-1 min-w-0 pr-1">
-                        <h3 className="font-bold text-slate-900 text-sm truncate group-hover:text-emerald-700 transition">
+                        <h3 className="font-bold text-slate-900 text-sm sm:truncate group-hover:text-emerald-700 transition">
                           {agent.name}
                         </h3>
                         <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed mt-0.5">
@@ -774,9 +397,9 @@ function DiscoverPageContent() {
 
                       {/* Right: Action Buttons (Delete for custom + Green Chat Button) */}
                       <div className="flex items-center gap-2 flex-shrink-0">
-                        {agent.createdBy === "custom" && (
+                        {!agent.is_official && (
                           <button
-                            onClick={(e) => handleDeleteAgent(agent.id, e)}
+                            onClick={() => handleDeleteAgent(agent)}
                             className="w-8 h-8 rounded-full border border-slate-200 text-slate-400 hover:text-red-500 hover:border-red-200 hover:bg-red-50 flex items-center justify-center text-xs transition"
                             title={`Delete ${agent.name}`}
                           >
@@ -803,13 +426,13 @@ function DiscoverPageContent() {
             <div className="space-y-4 pb-12">
               <div className="flex items-center justify-between mb-2">
                 <p className="text-xs text-slate-500">
-                  Collaborative multi-agent workflows executing end-to-end autonomous jobs in parallel.
+                  Ready-made teams. Agents answer one after another and build on each other's work.
                 </p>
                 <button
-                  onClick={() => showToast("Opening team creator...")}
+                  onClick={() => needsLogin() || setShowGroup(true)}
                   className="bg-[#00D35A] hover:bg-[#00be51] text-white font-medium px-4 py-1.5 rounded-full text-xs shadow-xs"
                 >
-                  + Create My Own Agent Team
+                  + Create my own team
                 </button>
               </div>
 
@@ -825,7 +448,7 @@ function DiscoverPageContent() {
                           {team.category}
                         </span>
                         <span className="text-xs text-slate-400 font-medium">
-                          {team.memberCount} Agents
+                          {team.members.length} agents
                         </span>
                       </div>
 
@@ -837,27 +460,19 @@ function DiscoverPageContent() {
 
                     <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                       <div className="flex items-center -space-x-2">
-                        {team.avatars.map((av, idx) => (
-                          <div
-                            key={idx}
-                            className="w-7 h-7 rounded-full bg-slate-100 border-2 border-white flex items-center justify-center text-xs shadow-xs"
-                          >
-                            {av}
-                          </div>
+                        {team.members.map((m) => (
+                          <span key={m.id} title={m.name}>
+                            <AgentAvatar avatar={m.avatar} className="w-8 h-8 bg-slate-100 border-2 border-white" />
+                          </span>
                         ))}
                       </div>
 
                       <button
-                        onClick={() =>
-                          router.push(
-                            `/chat?agentId=${team.id}&agentName=${encodeURIComponent(
-                              team.name
-                            )}&agentAvatar=👥`
-                          )
-                        }
+                        disabled={startingTeam !== ""}
+                        onClick={() => startTeam(team)}
                         className="bg-[#00D35A] hover:bg-[#00be51] text-white text-xs font-semibold px-4 py-1.5 rounded-full shadow-xs active:scale-95 transition"
                       >
-                        Chat with Team
+                        {startingTeam === team.id ? "Opening..." : "Chat with team"}
                       </button>
                     </div>
                   </div>
@@ -880,7 +495,7 @@ function DiscoverPageContent() {
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900 text-base">Create My Own Agent</h3>
-                  <p className="text-xs text-slate-500">Configure your custom autonomous specialist</p>
+                  <p className="text-xs text-slate-500">An assistant with your own instructions. Only you can use it.</p>
                 </div>
               </div>
               <button
@@ -906,7 +521,7 @@ function DiscoverPageContent() {
               </div>
 
               {/* Category & Avatar Palette */}
-              <div className="grid grid-cols-2 gap-3">
+              <div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Category</label>
                   <select
@@ -923,25 +538,11 @@ function DiscoverPageContent() {
                       ))}
                   </select>
                 </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">AI Model</label>
-                  <select
-                    value={newAgentModel}
-                    onChange={(e) => setNewAgentModel(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-[#00D35A] text-slate-900 bg-white"
-                  >
-                    <option value="Claude 3.5 Sonnet">Claude 3.5 Sonnet</option>
-                    <option value="GPT-4o">GPT-4o</option>
-                    <option value="Gemma 3:4b">Gemma 3:4b (Local)</option>
-                    <option value="DeepSeek R1">DeepSeek R1 (Reasoning)</option>
-                  </select>
-                </div>
               </div>
 
               {/* Avatar Selector */}
               <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Avatar Style (3D Portrait)</label>
+                <label className="block font-semibold text-slate-700 mb-1.5">Picture</label>
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
                   {AVATAR_PRESETS.map((presetUrl, idx) => (
                     <button
@@ -962,7 +563,7 @@ function DiscoverPageContent() {
 
               {/* Description */}
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Description / Summary</label>
+                <label className="block font-semibold text-slate-700 mb-1">Short description</label>
                 <textarea
                   rows={2}
                   placeholder="Short 1-2 sentence description of what this agent does..."
@@ -975,11 +576,11 @@ function DiscoverPageContent() {
               {/* System Instructions */}
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
-                  System Instructions & Persona (Prompt)
+                  Instructions
                 </label>
                 <textarea
                   rows={3}
-                  placeholder="Define your agent's behavior, tone of voice, formatting rules, constraints..."
+                  placeholder="How should it work? E.g. You help my shop customers in Roman Urdu. Keep answers under 5 lines."
                   value={newAgentSystemPrompt}
                   onChange={(e) => setNewAgentSystemPrompt(e.target.value)}
                   className="w-full px-3.5 py-2 border border-slate-200 rounded-xl outline-none focus:border-[#00D35A] text-slate-900 resize-none font-mono text-[11px]"
@@ -988,28 +589,26 @@ function DiscoverPageContent() {
 
               {/* Tools Enablement */}
               <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Agent Capabilities & Tools</label>
+                <span className="block font-semibold text-slate-700 mb-1.5">What it may use</span>
                 <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600">
-                  <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
-                    <input type="checkbox" defaultChecked className="accent-[#00D35A]" />
-                    <span>🌐 Live Web Search</span>
-                  </label>
-                  <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
-                    <input type="checkbox" defaultChecked className="accent-[#00D35A]" />
-                    <span>⚡ Code Interpreter</span>
-                  </label>
-                  <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
-                    <input type="checkbox" defaultChecked className="accent-[#00D35A]" />
-                    <span>📁 Workspace Files</span>
-                  </label>
-                  <label className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
-                    <input type="checkbox" defaultChecked className="accent-[#00D35A]" />
-                    <span>🔌 MCP Connectors</span>
-                  </label>
+                  {TOOLS.map((t) => (
+                    <label key={t.id} className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
+                      <input
+                        type="checkbox"
+                        checked={newAgentTools.includes(t.id)}
+                        disabled={newAgentTools.length === 1 && newAgentTools[0] === t.id}
+                        onChange={() => setNewAgentTools((p) => (p.includes(t.id) ? p.filter((x) => x !== t.id) : [...p, t.id]))}
+                        className="accent-[#00D35A]"
+                      />
+                      <span>{t.label}</span>
+                    </label>
+                  ))}
                 </div>
+                <p className="text-[11px] text-slate-500 mt-1.5">It can also prepare messages in apps you have connected. You approve each one.</p>
               </div>
 
               {/* Action Buttons */}
+              {createError && <p className="text-red-600">{createError}</p>}
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
@@ -1030,6 +629,7 @@ function DiscoverPageContent() {
           </div>
         </div>
       )}
+      <GroupCreationModal isOpen={showGroup} onClose={() => setShowGroup(false)} onGroupCreated={(c) => router.push(`/chat?conversationId=${c.id}`)} />
     </div>
   );
 }
