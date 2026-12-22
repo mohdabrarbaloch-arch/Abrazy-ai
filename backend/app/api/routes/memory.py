@@ -1,58 +1,20 @@
-"""Memory Graph API Routes - Abrazy AI living knowledge graph with auto-seeding & optional auth."""
+"""Memory Graph API Routes - Abrazy AI the caller's own knowledge graph."""
 from __future__ import annotations
 
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, or_, select
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.access import get_owned
 from app.api.deps import get_current_user, get_db
 from app.models import MemoryLink, MemoryNode, User
 
 router = APIRouter()
-
-
-# 15 Rich Interconnected Nodes matching Teamily's Living Memory Graph
-DEMO_NODES = [
-    {"title": "Morning Routine Briefing", "category": "Daily Briefings", "color": "#10B981", "size": 16, "content": "Daily sync on critical tasks, agent orchestration status, and overnight automation reports."},
-    {"title": "Weekly Goals Review", "category": "Daily Briefings", "color": "#10B981", "size": 14, "content": "Reviewing OKRs, active agent squad milestones, and weekly output targets."},
-    {"title": "Sprint Velocity Check", "category": "Daily Briefings", "color": "#10B981", "size": 12, "content": "Tracking task turnaround speed and LLM token efficiencies across runs."},
-    {"title": "Abrazy Platform Architecture", "category": "Projects", "color": "#3B82F6", "size": 20, "content": "Core OS specifications: Social Brain Model, multi-agent squads, and living memory graph."},
-    {"title": "AI Agent Marketplace", "category": "Projects", "color": "#3B82F6", "size": 18, "content": "Discover and deploy official specialized AI teammates across engineering, finance, legal, and growth."},
-    {"title": "Living Memory Graph v2", "category": "Projects", "color": "#3B82F6", "size": 15, "content": "Persistent force-directed knowledge graph mapping user context and agent insights."},
-    {"title": "30 Day Content Challenge", "category": "30 Day Challenge", "color": "#F59E0B", "size": 15, "content": "High-intensity multi-platform automated content generation sprint."},
-    {"title": "Video Scripts Library", "category": "30 Day Challenge", "color": "#F59E0B", "size": 12, "content": "Categorized viral hooks, storytelling frameworks, and technical breakdown scripts."},
-    {"title": "Audience Growth Loops", "category": "30 Day Challenge", "color": "#F59E0B", "size": 11, "content": "Automated engagement funnels linking Twitter, LinkedIn, and YouTube broadcasts."},
-    {"title": "Social Media Strategy", "category": "Marketing", "color": "#EC4899", "size": 14, "content": "Omnichannel publishing schedules and personalized audience segmentation."},
-    {"title": "Brand Guidelines & Voice", "category": "Marketing", "color": "#EC4899", "size": 12, "content": "Teamily Green color harmony, Lato typography standards, and confident agent tone."},
-    {"title": "Shoot Kit Templates", "category": "Video Production", "color": "#8B5CF6", "size": 13, "content": "Standardized B-roll shot lists, lighting setups, and teleprompter cues."},
-    {"title": "GPU Rendering Workflow", "category": "Video Production", "color": "#8B5CF6", "size": 14, "content": "Fast ffmpeg video rendering and multi-track audio normalization."},
-    {"title": "Asset & Media Library", "category": "Media", "color": "#06B6D4", "size": 12, "content": "Centralized repository for high-res images, brand logos, audio clips, and vector SVGs."},
-    {"title": "Local LLM Cluster Setup", "category": "Engineering", "color": "#6366F1", "size": 17, "content": "Hybrid cloud and local inference routing with Groq, Gemini, and Ollama failovers."}
-]
-
-# 16 Interconnected links mapping relations
-DEMO_LINKS = [
-    {"source": 0, "target": 1, "strength": 3, "label": "coordinates"},
-    {"source": 1, "target": 2, "strength": 2, "label": "measures"},
-    {"source": 3, "target": 4, "strength": 3, "label": "deploys"},
-    {"source": 3, "target": 5, "strength": 3, "label": "integrates"},
-    {"source": 6, "target": 7, "strength": 2, "label": "generates"},
-    {"source": 7, "target": 8, "strength": 2, "label": "distributes"},
-    {"source": 9, "target": 10, "strength": 3, "label": "follows"},
-    {"source": 6, "target": 9, "strength": 2, "label": "aligns_with"},
-    {"source": 11, "target": 12, "strength": 3, "label": "produces"},
-    {"source": 7, "target": 11, "strength": 2, "label": "provides_script"},
-    {"source": 12, "target": 13, "strength": 2, "label": "stores_in"},
-    {"source": 4, "target": 9, "strength": 1, "label": "promotes"},
-    {"source": 3, "target": 14, "strength": 3, "label": "powers"},
-    {"source": 5, "target": 14, "strength": 2, "label": "syncs_with"},
-    {"source": 0, "target": 3, "strength": 1, "label": "tracks"},
-    {"source": 8, "target": 10, "strength": 1, "label": "embodies"},
-]
 
 
 @router.get("/graph")
@@ -62,7 +24,7 @@ async def get_memory_graph(
 ) -> dict[str, Any]:
     """
     Get force-directed knowledge graph for memory overview.
-    Compatible with react-force-graph-2d. Optional auth with auto-seeding.
+    Compatible with react-force-graph-2d. Empty until the user has memories.
     """
     effective_user = user
 
@@ -74,44 +36,6 @@ async def get_memory_graph(
         .order_by(MemoryNode.created_at.desc())
     )
     nodes = result.scalars().all()
-
-    # If no nodes exist in DB, automatically seed the 15 interconnected demo nodes
-    if not nodes:
-        demo_nodes = []
-        for node_data in DEMO_NODES:
-            node = MemoryNode(
-                user_id=effective_user.id,
-                title=node_data["title"],
-                category=node_data["category"],
-                color=node_data["color"],
-                size=node_data["size"],
-                content=node_data.get("content", ""),
-            )
-            db.add(node)
-            demo_nodes.append(node)
-
-        await db.flush()  # Generate UUIDs
-
-        for link_data in DEMO_LINKS:
-            if link_data["source"] < len(demo_nodes) and link_data["target"] < len(demo_nodes):
-                link = MemoryLink(
-                    source_id=demo_nodes[link_data["source"]].id,
-                    target_id=demo_nodes[link_data["target"]].id,
-                    strength=link_data["strength"],
-                    label=link_data.get("label"),
-                )
-                db.add(link)
-
-        await db.commit()
-
-        # Re-fetch populated nodes with link relationships
-        result = await db.execute(
-            select(MemoryNode)
-            .where(MemoryNode.user_id == effective_user.id)
-            .options(selectinload(MemoryNode.outgoing_links), selectinload(MemoryNode.incoming_links))
-            .order_by(MemoryNode.created_at.desc())
-        )
-        nodes = result.scalars().all()
 
     # Fetch all links connecting existing nodes
     node_ids = [n.id for n in nodes]
@@ -216,41 +140,38 @@ async def get_memory_stats(
     return graph.get("stats", {"total_nodes": 0, "total_links": 0, "unlinked": 0})
 
 
-@router.post("/nodes")
-async def create_memory_node(
-    body: dict,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Create a new memory node."""
-    effective_user = user
-    title = body.get("title", "Untitled Memory")
-    category = body.get("category", "General")
-    color = body.get("color", "#3B82F6")
-    size = body.get("size", 12)
-    content = body.get("content", "")
+class NoteIn(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    content: str = Field("", max_length=4000)
+    category: str = Field("Notes", min_length=1, max_length=64)
+    color: str = Field("#3B82F6", pattern=r"^#[0-9A-Fa-f]{6}$")
+    size: int = Field(12, ge=4, le=30)
 
-    node = MemoryNode(
-        user_id=effective_user.id,
-        title=title,
-        category=category,
-        color=color,
-        size=size,
-        content=content,
-    )
+
+@router.post("/nodes", status_code=201)
+async def create_memory_node(
+    body: NoteIn, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
+) -> dict[str, Any]:
+    """Save a note agents may use when it is relevant to a question."""
+    node = MemoryNode(user_id=user.id, **body.model_dump())
     db.add(node)
     await db.commit()
     await db.refresh(node)
-
     return {
-        "id": node.id,
-        "title": node.title,
-        "category": node.category,
-        "color": node.color,
-        "size": node.size,
-        "content": node.content,
-        "created_at": node.created_at.isoformat() if node.created_at else "",
+        "id": node.id, "title": node.title, "category": node.category, "color": node.color, "size": node.size,
+        "content": node.content, "created_at": node.created_at.isoformat(), "updated_at": node.updated_at.isoformat(),
     }
+
+
+@router.delete("/nodes/{node_id}", status_code=204, response_model=None)
+async def delete_memory_node(
+    node_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
+) -> None:
+    """Forget one note for good."""
+    node = await get_owned(db, MemoryNode, node_id, MemoryNode.user_id, user, "Note")
+    await db.execute(delete(MemoryLink).where(or_(MemoryLink.source_id == node.id, MemoryLink.target_id == node.id)))
+    await db.execute(delete(MemoryNode).where(MemoryNode.id == node.id))
+    await db.commit()
 
 
 @router.post("/links")

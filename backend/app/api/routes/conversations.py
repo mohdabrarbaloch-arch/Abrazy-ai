@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -9,6 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.agents.catalog import STARTERS
 from app.api.access import agent_visible_to, get_own_conversation, get_visible_agent
 from app.api.deps import get_current_user
 from app.core.db import get_db
@@ -76,7 +78,7 @@ async def list_conversations(
     db: AsyncSession = Depends(get_db),
     limit: int = Query(default=50, ge=1, le=100),
 ):
-    """List the caller's conversations. Seeds starter chats with official/public agents if empty."""
+    """List the caller's conversations. A new user starts with a few official agents."""
     query = (
         select(Conversation)
         .options(selectinload(Conversation.agent))
@@ -87,15 +89,12 @@ async def list_conversations(
     rows = (await db.execute(query)).scalars().all()
 
     if not rows:
-        agent_query = (
-            select(Agent)
-            .where(agent_visible_to(None))  # official/public only: never another user's private agent
-            .order_by(Agent.is_official.desc(), Agent.created_at.desc())
-            .limit(8)
-        )
-        agents = (await db.execute(agent_query)).scalars().all()
-        for agent in agents:
-            conv = Conversation(user_id=user.id, title=agent.name, is_group=False, agent_id=agent.id)
+        found = (await db.execute(select(Agent).where(Agent.id.in_(STARTERS)))).scalars().all()
+        agents = sorted(found, key=lambda a: STARTERS.index(a.id))
+        now = datetime.now(timezone.utc)
+        for n, agent in enumerate(agents):  # the list is newest first, so keep the catalog's order
+            conv = Conversation(user_id=user.id, title=agent.name, is_group=False, agent_id=agent.id,
+                                updated_at=now - timedelta(seconds=n))
             db.add(conv)
             await db.flush()
             db.add(Message(
@@ -103,7 +102,7 @@ async def list_conversations(
                 sender_type="agent",
                 sender_id=agent.id,
                 sender_name=agent.name,
-                content=f"Hello! I am {agent.name}. How can I assist you with your project or workflow today?",
+                content=f"Hi, I'm {agent.name}. {agent.description}",
             ))
         if agents:
             await db.commit()
@@ -135,6 +134,8 @@ async def create_conversation(
         ).scalars().all()
         allowed = set(visible)
         member_ids = [a for a in body.member_agent_ids if a in allowed]
+    if body.is_group and not member_ids:
+        raise HTTPException(status_code=422, detail="Choose at least one agent for the group.")
 
     conv = Conversation(
         user_id=user.id,
@@ -160,7 +161,7 @@ async def create_conversation(
             sender_type="agent",
             sender_id=agent.id,
             sender_name=agent.name,
-            content=f"Hello! I am {agent.name}. How can I assist you with your project today?",
+            content=f"Hi, I'm {agent.name}. {agent.description}",
         ))
 
     await db.commit()

@@ -12,6 +12,7 @@ Security notes (Phase 0 audit, Dec 2026):
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import secrets
@@ -19,13 +20,13 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import client_ip, get_current_user, login_limiter
 from app.core.config import is_local_env, settings
 from app.core.db import get_db
 from app.core.security import (
@@ -39,7 +40,7 @@ from app.core.security import (
     read_signed_value,
     verify_password,
 )
-from app.models import AuthToken, User
+from app.models import ApiKey, AuthToken, Integration, User
 from app.schemas import LoginIn, RefreshIn, TokenPair, UserCreate, UserOut
 
 log = logging.getLogger("auth")
@@ -47,6 +48,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 MAGIC_LINK_MINUTES = 15
 LOGIN_CODE_MINUTES = 2
+_DUMMY_HASH = hash_password("timing-equaliser")
 # Passwords the old frontend derived from a Google account id. Never accept them again.
 _LEGACY_GOOGLE_PASSWORD = re.compile(r"^google_\d+$")
 
@@ -62,7 +64,14 @@ async def _user_by_email(db: AsyncSession, email: str) -> User | None:
 
 
 def _token_pair(user: User) -> TokenPair:
-    return TokenPair(access_token=create_access_token(user.id), refresh_token=create_refresh_token(user.id))
+    return TokenPair(access_token=create_access_token(user.id, version=user.token_version),
+                     refresh_token=create_refresh_token(user.id, version=user.token_version))
+
+
+async def _throttle(request: Request, email: str) -> None:
+    """Slow down password guessing against one account from one address."""
+    if login_limiter.hit_key(f"login:{_norm(email)}:{client_ip(request)}") is not None:
+        raise HTTPException(status_code=429, detail="Too many attempts. Please wait a minute and try again.")
 
 
 async def _issue_single_use(db: AsyncSession, purpose: str, minutes: int, *, email: str | None = None,
@@ -101,12 +110,24 @@ async def _find_or_create_verified(db: AsyncSession, email: str, full_name: str,
             hashed_password=hash_password(secrets.token_urlsafe(32)),
             full_name=(full_name or email.split("@")[0])[:255],
             user_metadata={"oauth_provider": provider, "registered_at": datetime.now(timezone.utc).isoformat()},
+            email_verified=True,
         )
         db.add(user)
         await db.commit()
         await db.refresh(user)
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account disabled")
+    if not user.email_verified:
+        # The account was made with a password by someone who never proved they own this address.
+        # The owner has just arrived, so nothing set up before now may keep access: not the
+        # password, not old sessions, not API keys or connected apps.
+        user.email_verified = True
+        user.hashed_password = hash_password(secrets.token_urlsafe(32))
+        user.token_version += 1
+        await db.execute(delete(ApiKey).where(ApiKey.user_id == user.id))
+        await db.execute(delete(Integration).where(Integration.user_id == user.id))
+        await db.commit()
+        await db.refresh(user)
     return user
 
 
@@ -131,16 +152,17 @@ async def register(body: UserCreate, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenPair)
-async def login(body: LoginIn, db: AsyncSession = Depends(get_db)):
+async def login(body: LoginIn, request: Request, db: AsyncSession = Depends(get_db)):
+    await _throttle(request, body.email)
     user = await _user_by_email(db, body.email)
     # Same message whether the email exists or not, so the endpoint cannot list accounts.
     bad = HTTPException(status_code=401, detail="Incorrect email or password")
     if user is None:
-        verify_password(body.password, hash_password("timing-equaliser"))  # similar response time
+        await asyncio.to_thread(verify_password, body.password, _DUMMY_HASH)  # similar response time
         raise bad
     if _LEGACY_GOOGLE_PASSWORD.match(body.password):
         raise HTTPException(status_code=401, detail="This account uses Google sign-in. Please use 'Continue with Google'.")
-    if not verify_password(body.password, user.hashed_password):
+    if not await asyncio.to_thread(verify_password, body.password, user.hashed_password):
         raise bad
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account disabled")
@@ -156,9 +178,16 @@ async def refresh(body: RefreshIn, db: AsyncSession = Depends(get_db)):
     if payload.get("type") != "refresh":
         raise HTTPException(status_code=401, detail="Not a refresh token")
     user = await db.get(User, payload.get("sub"))
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or payload.get("ver", 0) != user.token_version:
         raise HTTPException(status_code=401, detail="User not found or inactive")
     return _token_pair(user)
+
+
+@router.post("/logout-all", status_code=204, response_model=None)
+async def logout_all(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> None:
+    """End every session on every device, including this one."""
+    user.token_version += 1
+    await db.commit()
 
 
 @router.get("/me", response_model=UserOut)
@@ -362,8 +391,9 @@ async def _send_email(to: str, subject: str, html: str) -> None:
 
 
 @router.post("/magic-link")
-async def send_magic_link(body: MagicLinkIn, db: AsyncSession = Depends(get_db)):
+async def send_magic_link(body: MagicLinkIn, request: Request, db: AsyncSession = Depends(get_db)):
     """Email a single-use sign-in link. The account is created only when the link is used."""
+    await _throttle(request, body.email)
     debug = settings.MAGIC_LINK_DEBUG and is_local_env(settings)
     if not settings.RESEND_API_KEY and not debug:
         raise HTTPException(status_code=503, detail="Email sign-in is not available right now")

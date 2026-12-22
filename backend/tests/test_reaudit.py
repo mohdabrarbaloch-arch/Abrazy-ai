@@ -32,7 +32,7 @@ PUBLIC = {
     "/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/google/token",
     "/api/auth/oauth/{provider}/connect", "/api/auth/oauth/{provider}/callback", "/api/auth/oauth/exchange",
     "/api/auth/magic-link", "/api/auth/magic-link/verify",
-    "/api/agents/marketplace", "/api/agents/teams/marketplace",
+    "/api/agents/marketplace", "/api/agents/teams/marketplace", "/api/agents/teams/templates",
     "/api/webhooks/{integration_id}",  # signed
     "/api/billing/plans", "/api/billing/webhook",  # webhook is signed
     "/api/integrations/{provider}/callback",  # signed state
@@ -61,6 +61,8 @@ def test_feed_requires_login_and_is_per_user(c):
 
     async def seed():
         async with SessionLocal() as db:
+            db.add(Message(conversation_id=conv["id"], sender_type="user", sender_name="Me", content="q"))
+            await db.flush()
             db.add(Message(conversation_id=conv["id"], sender_type="agent", sender_name="Bot", content="PRIVATE-ANSWER"))
             from datetime import datetime, timezone
             db.add(Automation(user_id=uid, title="PRIVATE-AUTO", last_result="PRIVATE-RESULT",

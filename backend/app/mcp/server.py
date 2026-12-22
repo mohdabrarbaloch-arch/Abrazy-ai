@@ -13,13 +13,14 @@ import sys
 from typing import Any, Callable
 
 # Internal Abrazy components
-from app.api.routes.abrazy_studio import (
+from app.mcp.prompt_templates import (
     AGENT_TEMPLATES,
     enhance_prompt_advanced,
     enhance_prompt_basic,
     enhance_prompt_intermediate,
 )
-from app.agents.tools import all_tools, get_tool, tool_schemas
+from app.agents.llm import LLMError
+from app.agents.tools import DEFAULT_TOOLS, get_tool
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 logger = logging.getLogger("abrazy-mcp")
@@ -31,7 +32,7 @@ PRESET_AGENTS = [
         "name": "Abrazy Assistant",
         "description": "General-purpose high-intelligence Pakistani AI command agent.",
         "model": "gemma2:2b",
-        "tools": ["web_search", "calculator", "weather"],
+        "tools": ["web_search", "read_url", "image_generate"],
         "category": "General",
     },
     {
@@ -39,7 +40,7 @@ PRESET_AGENTS = [
         "name": "Research Engine",
         "description": "Deep academic, market research and multi-source synthesis specialist.",
         "model": "gemma2:2b",
-        "tools": ["web_search", "python_eval"],
+        "tools": ["web_search", "read_url", "image_generate"],
         "category": "Research",
     },
     {
@@ -47,7 +48,7 @@ PRESET_AGENTS = [
         "name": "Code Wizard",
         "description": "Full-stack software architect, debugger, and code generator.",
         "model": "gemma2:2b",
-        "tools": ["python_eval"],
+        "tools": ["web_search", "read_url", "image_generate"],
         "category": "Development",
     },
     {
@@ -55,7 +56,7 @@ PRESET_AGENTS = [
         "name": "Content Master",
         "description": "Creative copywriter, SEO strategist, and Urdu/English content creator.",
         "model": "gemma2:2b",
-        "tools": ["web_search"],
+        "tools": ["web_search", "read_url", "image_generate"],
         "category": "Marketing",
     },
     {
@@ -63,7 +64,7 @@ PRESET_AGENTS = [
         "name": "Business Brain",
         "description": "Strategic business consultant, financial planner, and KPI optimizer.",
         "model": "gemma2:2b",
-        "tools": ["calculator", "python_eval"],
+        "tools": ["web_search", "read_url", "image_generate"],
         "category": "Business",
     },
 ]
@@ -156,14 +157,14 @@ class AbrazyMCPServer:
         # 4. abrazy_execute_tool
         self.register_tool(
             name="abrazy_execute_tool",
-            description="Executes a built-in Abrazy.ai tool directly (web_search, calculator, python_eval, weather).",
+            description="Executes a built-in Abrazy.ai tool directly (web_search, read_url, image_generate).",
             input_schema={
                 "type": "object",
                 "properties": {
                     "tool_name": {
                         "type": "string",
                         "description": "Name of the tool to execute.",
-                        "enum": [t.name for t in all_tools()],
+                        "enum": list(DEFAULT_TOOLS),
                     },
                     "arguments": {
                         "type": "object",
@@ -242,23 +243,11 @@ class AbrazyMCPServer:
         )
 
         try:
-            response_text = await run_agent(
-                agent_name=agent_info["name"],
-                system_prompt=system_prompt,
-                user_message=final_prompt,
-                model=agent_info["model"],
-                tools=agent_info["tools"],
-                user_id="mcp_client",
-            )
-        except Exception as e:
-            logger.warning(f"Direct LLM call failed or mock fallback: {e}")
-            response_text = (
-                f"[{agent_info['name']} Task Processing]\n\n"
-                f"Your query was processed under Abrazy.ai agentic pipeline:\n\n"
-                f"Target Agent: {agent_info['name']}\n"
-                f"Optimized Query:\n{final_prompt}\n\n"
-                f"Status: Executed successfully with active tools: {', '.join(agent_info['tools'])}."
-            )
+            result = await run_agent(system_prompt=system_prompt, user_message=final_prompt,
+                                     tools=list(DEFAULT_TOOLS), user_id="mcp_client")
+            response_text = result.text
+        except LLMError as e:
+            return {"agent": agent_info["name"], "agent_id": agent_id, "error": e.user_message}
 
         return {
             "agent": agent_info["name"],
@@ -272,7 +261,7 @@ class AbrazyMCPServer:
         tool_name = arguments.get("tool_name", "")
         tool_args = arguments.get("arguments", {})
 
-        tool = get_tool(tool_name)
+        tool = get_tool(tool_name) if tool_name in DEFAULT_TOOLS else None
         if not tool:
             return {"error": f"Tool '{tool_name}' not found on Abrazy.ai platform."}
 

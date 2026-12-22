@@ -18,7 +18,13 @@ import json
 import logging
 import os
 import subprocess
+import sys
+from pathlib import Path
 from typing import Any
+
+from app.core.config import settings
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +40,7 @@ class AbrazyMCPClient:
 
     def _initialize_composio(self):
         """Initialize Composio client if API key is available."""
-        composio_key = os.getenv("COMPOSIO_API_KEY")
+        composio_key = os.getenv("COMPOSIO_API_KEY") if settings.MCP_SHARED_TOOLS_ENABLED else None
         if composio_key:
             try:
                 from composio import Composio
@@ -382,6 +388,8 @@ async def get_mcp_client() -> AbrazyMCPClient:
     global _global_client
     if _global_client is None:
         _global_client = AbrazyMCPClient()
+        if not settings.MCP_SHARED_TOOLS_ENABLED:
+            return _global_client  # no external tools: they would run with one account for every user
 
         # Auto-connect to local Abrazy MCP server (skip on Windows if subprocess fails)
         try:
@@ -391,9 +399,9 @@ async def get_mcp_client() -> AbrazyMCPClient:
             else:
                 await _global_client.connect_local_server(
                     server_name="abrazy",
-                    command="python",
-                    args=["backend/mcp_server.py"],
-                    env={"PYTHONPATH": "backend", "LLM_PROVIDER": "ollama"},
+                    command=sys.executable,
+                    args=[str(BACKEND_DIR / "mcp_server.py")],
+                    env={"PYTHONPATH": str(BACKEND_DIR)},
                 )
         except Exception as e:
             logger.warning(f"⚠️ Could not auto-connect to Abrazy MCP server: {e}")

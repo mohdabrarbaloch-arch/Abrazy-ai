@@ -35,13 +35,30 @@ class Settings(BaseSettings):
     # --- Database ---
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/aiagent"
 
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 10
+
     # --- Redis / Queue ---
     REDIS_URL: str = "redis://localhost:6379/0"
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
 
+    # --- Background work ---
+    SCHEDULER_ENABLED: bool = True  # run due automations from this process
+    MAX_INLINE_JOBS: int = 5  # jobs run at once inside the API when no Celery worker is alive
+    TASK_TIMEOUT_SECONDS: int = 600
+    MAX_AUTOMATIONS_PER_USER: int = 20
+    MIN_AUTOMATION_INTERVAL_MINUTES: int = 15
+
+    # --- Agents ---
+    MAX_TOOL_STEPS: int = 5
+    # External MCP/Composio tools use ONE shared account for every user of this server, so they
+    # stay off unless you run Abrazy only for yourself.
+    MCP_SHARED_TOOLS_ENABLED: bool = False
+
     # --- Rate limiting ---
     RATE_LIMIT_PER_MINUTE: int = 60
+    LOGIN_ATTEMPTS_PER_MINUTE: int = 10  # per email + IP
     # Trust X-Forwarded-For from the hosting proxy (Render, Fly, Vercel). Only enable behind a proxy.
     TRUST_PROXY_HEADERS: bool = False
     CLIENT_IP_HEADER: str | None = None  # e.g. "CF-Connecting-IP" on Render/Cloudflare
@@ -60,11 +77,11 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str | None = None
     OPENAI_MODEL: str = "gpt-4o-mini"
     ANTHROPIC_API_KEY: str | None = None
-    ANTHROPIC_MODEL: str = "claude-3-5-haiku-latest"
+    ANTHROPIC_MODEL: str = "claude-haiku-5-5"
     GROQ_API_KEY: str | None = None
     GROQ_MODEL: str = "openai/gpt-oss-120b"
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.8-flash"
 
     # --- Integrations (OAuth secrets, env only) ---
     GMAIL_CLIENT_ID: str | None = None

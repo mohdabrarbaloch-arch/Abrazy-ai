@@ -1,92 +1,66 @@
-"""Celery app for background task execution.
+"""Celery worker: `celery -A app.workers.tasks worker --loglevel=info`
 
-When Redis is unavailable (local dev / offline), the app uses an in-process
-fallback executor (`run_task_local`) so the platform remains fully demoable
-without infrastructure. Production deployments use the Celery worker.
+Optional. Without a worker the API runs the same jobs itself (see jobs.enqueue).
 """
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
+
 from celery import Celery
+from celery.signals import worker_ready, worker_shutting_down
 
 from app.core.config import settings
+from app.core.redis import WORKER_KEY
 
-celery_app = Celery(
-    "aiagent",
-    broker=settings.CELERY_BROKER_URL,
-    backend=settings.CELERY_RESULT_BACKEND,
-)
+celery_app = Celery("abrazy", broker=settings.CELERY_BROKER_URL, backend=settings.CELERY_RESULT_BACKEND)
 celery_app.conf.update(
-    task_serializer="json",
-    result_serializer="json",
-    accept_content=["json"],
-    timezone="UTC",
-    enable_utc=True,
-    worker_prefetch_multiplier=4,
+    task_serializer="json", result_serializer="json", accept_content=["json"],
+    timezone="UTC", enable_utc=True,
+    worker_prefetch_multiplier=1,  # jobs are long: do not reserve ones another worker could start
+    task_ignore_result=True,
+    broker_connection_retry_on_startup=True,
 )
 
-
-# --- The unit of work (imported by both Celery and the local fallback) ---
-async def _execute(task_id: str) -> None:
-    """Load a Task, run its agent, persist output, and broadcast status."""
-    from datetime import datetime, timezone
-
-    from sqlalchemy import select
-    from app.core.db import SessionLocal
-    from app.models import Agent, Task
-    from app.agents.orchestrator import run_agent
-    from app.realtime.hub import hub
-
-    async with SessionLocal() as db:
-        task = (await db.execute(select(Task).where(Task.id == task_id))).scalar_one_or_none()
-        if not task:
-            return
-        task.status = "running"
-        await db.commit()
-        hub.broadcast(task_id, {"type": "status", "state": "running"})
-
-        agent = None
-        if task.agent_id:
-            agent = (await db.execute(select(Agent).where(Agent.id == task.agent_id))).scalar_one_or_none()
-
-        try:
-            out = await run_agent(
-                agent_name=agent.name if agent else "Assistant",
-                system_prompt=agent.system_prompt if agent else "",
-                user_message=task.description or task.title,
-                model=agent.model if agent else settings.OLLAMA_MODEL,
-                tools=agent.tools if agent else [],
-                user_id=task.owner_id,
-                db=db,
-                on_event=lambda ev: hub.broadcast(task_id, ev),
-            )
-            task.status = "success"
-            task.output = {"result": out}
-        except Exception as e:  # noqa: BLE001
-            task.status = "failed"
-            task.error = str(e)
-        finally:
-            task.finished_at = datetime.now(timezone.utc)
-            await db.commit()
+_loop: asyncio.AbstractEventLoop | None = None
+_stop = threading.Event()
 
 
-@celery_app.task(name="app.workers.tasks.run_task", bind=True)
-def run_task(self, task_id: str) -> None:
-    import asyncio
+@celery_app.task(name="abrazy.run_job")
+def run_job(kind: str, ident: str) -> None:
+    # One event loop per worker process, reused for every job. asyncio.run() would make a new loop
+    # each time, and the database pool stays tied to the first one ("attached to a different loop").
+    global _loop
+    if _loop is None:
+        _loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(_loop)
+    from app.workers import jobs
 
-    asyncio.run(_execute(task_id))
+    _loop.run_until_complete(jobs.run_job(kind, ident))
 
 
-# --- In-process fallback (no Redis required) ---
-def run_task_local(task_id: str) -> None:
-    import asyncio
+@worker_ready.connect
+def _start_heartbeat(**_) -> None:
+    import redis
 
-    asyncio.run(_execute(task_id))
+    def beat() -> None:
+        while not _stop.is_set():
+            try:
+                redis.from_url(settings.REDIS_URL, socket_timeout=5).set(WORKER_KEY, int(time.time()), ex=60)
+            except Exception:  # noqa: BLE001
+                pass
+            _stop.wait(20)
+
+    threading.Thread(target=beat, daemon=True).start()
 
 
-# --- Scheduler trigger (APScheduler-style cron dispatcher) ---
-def should_run_now(cron: str | None) -> bool:
-    """Lightweight check used by the scheduler heartbeat. `cron` is 5-field standard."""
-    if not cron:
-        return False
-    # Full cron evaluation requires a scheduler lib; we expose the field shape here.
-    return True
+@worker_shutting_down.connect
+def _stop_heartbeat(**_) -> None:
+    import redis
+
+    _stop.set()
+    try:
+        redis.from_url(settings.REDIS_URL, socket_timeout=2).delete(WORKER_KEY)
+    except Exception:  # noqa: BLE001
+        pass

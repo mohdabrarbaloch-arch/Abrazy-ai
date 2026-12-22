@@ -247,9 +247,19 @@ def test_read_url_tool_refuses_metadata_address():
 
 # --- S13: signed webhooks --------------------------------------------------------------------------
 
-def test_webhooks_require_valid_signature(c):
+@pytest.fixture
+def fake_verify(monkeypatch):
+    from app.services import integrations as svc
+
+    async def ok(provider, token):
+        return "Test workspace"
+
+    monkeypatch.setattr(svc, "verify_token", ok)
+
+
+def test_webhooks_require_valid_signature(c, fake_verify):
     _, h = _user(c, "hook")
-    integ = c.post("/api/integrations/slack/connect", json={}, headers=h)
+    integ = c.post("/api/integrations/slack/connect", json={"api_key": "xoxb-test-token"}, headers=h)
     assert integ.status_code in (200, 201), integ.text
     integ_id = next(i["id"] for i in c.get("/api/integrations", headers=h).json() if i["provider"] == "slack")
     info = c.post(f"/api/integrations/{integ_id}/webhook-secret", headers=h).json()
@@ -265,10 +275,10 @@ def test_webhooks_require_valid_signature(c):
     assert r.status_code == 200 and r.json()["task_id"]
 
 
-def test_other_user_cannot_rotate_webhook_secret(c):
+def test_other_user_cannot_rotate_webhook_secret(c, fake_verify):
     _, owner = _user(c, "owner")
     _, other = _user(c, "other")
-    c.post("/api/integrations/notion/connect", json={}, headers=owner)
+    c.post("/api/integrations/notion/connect", json={"api_key": "secret_test_token"}, headers=owner)
     integ_id = next(i["id"] for i in c.get("/api/integrations", headers=owner).json() if i["provider"] == "notion")
     assert c.post(f"/api/integrations/{integ_id}/webhook-secret", headers=other).status_code == 404
 
@@ -406,7 +416,6 @@ def test_idle_keys_are_evicted():
 def test_hub_imports_are_the_hub_object():
     from app.realtime import ws
     from app.realtime.hub import _Hub
+    from app.workers import jobs
 
-    assert isinstance(ws.hub, _Hub)
-    src = open(__import__("app.workers.tasks", fromlist=["x"]).__file__).read()
-    assert "from app.realtime.hub import hub" in src
+    assert isinstance(ws.hub, _Hub) and jobs.hub is ws.hub

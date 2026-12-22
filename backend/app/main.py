@@ -6,6 +6,7 @@ Ollama by default (no keys required); swap LLM_PROVIDER=openai|anthropic for pro
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -14,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.deps import rate_limiter
-from app.api.routes import abrazy_studio, agents, auth, automations, billing, conversations, feed, integrations, keys_webhooks, mcp, memory, tasks
+from app.api.routes import abrazy_studio, actions, agents, auth, automations, billing, conversations, feed, integrations, keys_webhooks, mcp, memory, tasks
 from app.core.config import check_security_settings, is_local_env, settings
 from app.core.db import init_db
 from app.realtime.ws import router as ws_router
@@ -36,30 +37,29 @@ async def lifespan(app: FastAPI):
         log.warning("Unsafe configuration (allowed only in local development): %s", "; ".join(problems))
     await init_db()
     log.info("✅ Database initialized")
+    from app.agents.catalog import sync_catalog
+
+    await sync_catalog()
     
-    # Initialize MCP client (lazy-loaded on first use)
-    from app.mcp.client import get_mcp_client
-    try:
-        await get_mcp_client()
-        log.info("✅ MCP client initialized")
-    except Exception as e:
-        log.warning(f"⚠️ MCP client initialization delayed: {e}")
-    
-    if settings.ENVIRONMENT != "test":
-        try:
-            from app.workers.scheduler import load_and_schedule
-            await load_and_schedule()
-            log.info("✅ Scheduler started")
-        except Exception as e:  # noqa: BLE001
-            log.warning("scheduler not started: %s", e)
-    
+    scheduler_task = None
+    if settings.SCHEDULER_ENABLED and settings.ENVIRONMENT != "test":
+        from app.workers.scheduler import run_forever
+
+        scheduler_task = asyncio.create_task(run_forever())
+        log.info("✅ Scheduler started")
+
     yield
-    
+
     # Shutdown
     log.info("🛑 Shutting down Abrazy.ai API...")
+    if scheduler_task:
+        scheduler_task.cancel()
+    from app.workers.jobs import stop_inline_jobs
+
+    await stop_inline_jobs()
     from app.mcp.client import shutdown_mcp_client
+
     await shutdown_mcp_client()
-    log.info("✅ MCP client connections closed")
 
 
 app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
@@ -127,15 +127,18 @@ async def root():
 
 @app.get("/api/models", tags=["meta"])
 async def models():
-    available_models = [
-        {"id": "llama-3.3-70b-versatile", "name": "Groq LLaMA 3.3 70B (Ultra-Fast)", "provider": "groq", "available": True},
-        {"id": "gemini-2.5-flash", "name": "Google Gemini 2.5 Flash (Smart)", "provider": "gemini", "available": True},
-        {"id": "gpt-4o-mini", "name": "OpenAI GPT-4o Mini", "provider": "openai", "available": True},
-        {"id": "claude-3-5-haiku-latest", "name": "Anthropic Claude 3.5 Haiku", "provider": "anthropic", "available": True},
-        {"id": settings.OLLAMA_MODEL, "name": f"Local Ollama ({settings.OLLAMA_MODEL})", "provider": "ollama", "available": True},
+    """Models this server can offer. `available` means it works without the user's own key."""
+    from app.agents.llm import configured_providers
+
+    have = configured_providers()
+    rows = [
+        ("groq", settings.GROQ_MODEL, "Groq"), ("gemini", settings.GEMINI_MODEL, "Google Gemini"),
+        ("openai", settings.OPENAI_MODEL, "OpenAI"), ("anthropic", settings.ANTHROPIC_MODEL, "Anthropic Claude"),
+        ("ollama", settings.OLLAMA_MODEL, "Local Ollama"),
     ]
-    default_model = "llama-3.3-70b-versatile" if settings.GROQ_API_KEY else "gemini-2.5-flash" if settings.GEMINI_API_KEY else "gpt-4o-mini"
-    return {"default": default_model, "models": available_models}
+    items = [{"id": m, "name": f"{label}: {m}", "provider": p, "available": have[p]} for p, m, label in rows]
+    default = next((i for i in items if i["available"]), items[-1])
+    return {"default": default["id"], "default_provider": default["provider"], "models": items}
 
 
 app.include_router(auth.router, prefix="/api")
@@ -143,6 +146,7 @@ app.include_router(agents.router, prefix="/api")
 app.include_router(conversations.router, prefix="/api")
 app.include_router(tasks.router, prefix="/api")
 app.include_router(integrations.router, prefix="/api")
+app.include_router(actions.router, prefix="/api")
 app.include_router(keys_webhooks.router, prefix="/api")
 app.include_router(billing.router, prefix="/api")
 app.include_router(memory.router, prefix="/api/memory", tags=["memory"])  # 🧠 Memory Graph
