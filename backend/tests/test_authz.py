@@ -33,8 +33,8 @@ def world():
         conv = client.post("/api/conversations", json={"title": "victim chat", "agent_id": agent["id"]}, headers=victim).json()
         client.post(f"/api/conversations/{conv['id']}/messages", json={"content": "my bank pin is 1234"}, headers=victim)
         node = client.post("/api/memory/nodes", json={"title": "victim secret memory", "category": "Projects"}, headers=victim).json()
-        autos = client.get("/api/automations", headers=victim).json()
-        assert autos, "starter automations should be seeded for the victim"
+        autos = [client.post("/api/automations", headers=victim, json={
+            "title": "victim automation", "schedule_cron": "Daily at 09:00", "prompt_template": "secret plan"}).json()]
 
         yield {
             "c": client, "victim": victim, "attacker": attacker,
@@ -69,6 +69,8 @@ PRIVATE_ROUTES = [
     ("get", "/api/integrations/connected"),
     ("post", "/api/integrations/gmail/connect"),
     ("post", "/api/tasks/chat/stream"),
+    ("get", "/api/actions"),
+    ("get", "/api/feed"),
 ]
 
 

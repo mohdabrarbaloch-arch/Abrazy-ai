@@ -51,6 +51,18 @@ services:
         sync: false
       - key: BASE_URL
         sync: false   # e.g. https://abrazy-backend.onrender.com
+      - key: GOOGLE_CLIENT_ID
+        sync: false   # "Continue with Google" (optional)
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false   # lets users connect Gmail (optional)
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false   # login links by email (optional)
+      - key: EMAIL_FROM
+        sync: false
       - key: FRONTEND_URL
         sync: false   # e.g. https://abrazy.vercel.app
       - key: BACKEND_URL
@@ -63,44 +75,25 @@ services:
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.8-flash
       - key: OPENAI_MODEL
         value: gpt-4o-mini
       - key: ANTHROPIC_MODEL
-        value: claude-3-5-haiku-20241022
+        value: claude-haiku-5-5
       # Billing off by default
       - key: BILLING_ENABLED
         value: "false"
       - key: RATE_LIMIT_PER_MINUTE
         value: "60"
 
-  # ── Celery Worker ─────────────────────────────────────────
-  - type: worker
-    name: abrazy-worker
-    runtime: python
-    region: oregon
-    plan: free
-    rootDir: backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: celery -A app.workers.tasks worker --loglevel=info --concurrency=2
-    envVars:
-      - key: PYTHON_VERSION
-        value: "3.11"
-      - key: ENVIRONMENT
-        value: production
-      - key: DATABASE_URL
-        sync: false
-      - key: REDIS_URL
-        sync: false
-      - key: CELERY_BROKER_URL
-        sync: false
-      - key: CELERY_RESULT_BACKEND
-        sync: false
-      - key: SECRET_KEY
-        sync: false
-      - key: GROQ_API_KEY
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: LLM_PROVIDER
-        value: groq
+  # ── Celery worker (optional) ──────────────────────────────
+  # The API already runs automations and jobs itself. Render has no free workers, so this is off.
+  # When traffic grows, remove the "#" signs and give it the same secrets as the API above.
+  # - type: worker
+  #   name: abrazy-worker
+  #   runtime: python
+  #   region: oregon
+  #   plan: starter
+  #   rootDir: backend
+  #   buildCommand: pip install -r requirements.txt
+  #   startCommand: celery -A app.workers.tasks worker --loglevel=info --concurrency=2

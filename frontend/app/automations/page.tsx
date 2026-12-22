@@ -1,18 +1,25 @@
 "use client";
-import React, { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { X } from "lucide-react";
+import Markdown from "@/components/Markdown";
 import NavigationRail from "@/components/NavigationRail";
-import { api } from "@/lib/api";
-import { Play, ArrowRight, Check, X, Sparkles, CheckCircle2 } from "lucide-react";
+import { api, token } from "@/lib/api";
 
-interface MyAutomationItem {
+interface MyAutomation {
   id: string;
   title: string;
-  schedule: string;
-  agent: string;
-  enabled: boolean;
-  last_run_at?: string | null;
-  last_result?: string | null;
+  description: string;
+  prompt_template: string;
+  schedule_cron: string;
+  timezone: string;
+  category: string;
+  is_active: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  last_status: "running" | "success" | "failed" | null;
+  last_error: string | null;
+  last_result: string | null;
 }
 
 interface AutomationTemplate {
@@ -21,188 +28,105 @@ interface AutomationTemplate {
   title: string;
   description: string;
   iconName: string;
-  intent: string;
-  intentLabel: string;
-  intentDesc: string;
   compiledPrompt: string;
-  assignedAgent: string;
 }
-
-const INITIAL_MY_AUTOMATIONS: MyAutomationItem[] = [
-  {
-    id: "auto-1",
-    title: "Python Seekho — 31-Day Content + Video + Presenter Frames (Daily 12 AM Karachi)",
-    schedule: "Daily at 00:00",
-    agent: "Super Agent",
-    enabled: true,
-  },
-  {
-    id: "auto-2",
-    title: "Daily Morning Briefing — 9 AM Karachi",
-    schedule: "Daily at 09:00",
-    agent: "Super Agent",
-    enabled: true,
-  },
-  {
-    id: "auto-3",
-    title: "Fuzzy Search Meeting Reminder (14 Aug 10:00)",
-    schedule: "45 9 14 8 *",
-    agent: "Super Agent",
-    enabled: true,
-  },
-  {
-    id: "auto-4",
-    title: "Autonomous AI Software Engineer – 30 Day Challenge (Daily 12 AM Karachi)",
-    schedule: "Daily at 00:00",
-    agent: "Super Agent",
-    enabled: true,
-  },
-];
 
 const WORK_TEMPLATES: AutomationTemplate[] = [
   {
     id: "work-meeting",
     category: "work",
-    title: "Meeting reminder + prep",
-    description: "Remind me before a meeting and pull the latest materials",
+    title: "Meeting prep",
+    description: "Before a meeting, get talking points and questions",
     iconName: "bell",
-    intent: "Research",
-    intentLabel: "🔬 Research",
-    intentDesc: "Investigate a question, return sourced findings.",
-    compiledPrompt: "Research Remind me to the board meeting, and pull the latest deck from the Deck Working Group 30 minutes before",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "Prepare me for this meeting. Topic and people: [write them here]. Give me 5 talking points, 3 questions to ask, and recent news about the topic with links.",
   },
   {
     id: "work-brief",
     category: "work",
     title: "Daily work brief",
-    description: "Every morning, summarize progress, to-dos and risks",
+    description: "A short morning plan from the goals you write here",
     iconName: "newspaper",
-    intent: "Briefing",
-    intentLabel: "📋 Briefing",
-    intentDesc: "Synthesize high-priority updates into a clean morning digest.",
-    compiledPrompt: "Summarize today's active tasks, blocker risks, and progress across all ongoing projects every morning at 9 AM",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Every morning, turn my goals into a plan for today: the 3 most important tasks, one risk, and a small first step for each. My goals this month: [write them here]",
   },
   {
     id: "work-competitor",
     category: "work",
-    title: "Competitor / industry monitor",
-    description: "Keep watching and ping me when something changes",
+    title: "Competitor and industry news",
+    description: "Regular summary of what changed, with links",
     iconName: "eye",
-    intent: "Monitor",
-    intentLabel: "👁️ Monitor",
-    intentDesc: "Watch external websites and alerts; notify on anomalies.",
-    compiledPrompt: "Keep watching competitor releases, pricing changes, and top industry news, and notify me with immediate bullet points",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Search the web for news from the last few days about these companies or products: [names]. List only real changes (new products, prices, announcements) with the date and link. If there is nothing new, say so in one line.",
   },
   {
     id: "work-squad",
     category: "work",
-    title: "Expert group research",
-    description: "Spin up an expert agent squad to investigate a question",
+    title: "Research a question",
+    description: "Findings from several sources, with links",
     iconName: "flask",
-    intent: "Research",
-    intentLabel: "🧪 Squad",
-    intentDesc: "Coordinate multiple subagents for deep research.",
-    compiledPrompt: "Spin up an expert squad of AI researchers and financial analysts to thoroughly investigate market feasibility and summarize findings",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Research this question using several web sources: [question]. Give the answer first, then the evidence with links, then what is still uncertain.",
   },
   {
     id: "work-deck",
     category: "work",
-    title: "Make a deck / report",
-    description: "Produce a presentation or report I can publish",
+    title: "Outline a deck or report",
+    description: "Slide outline with key points and speaker notes",
     iconName: "chart",
-    intent: "Draft",
-    intentLabel: "📊 Presentation",
-    intentDesc: "Generate slide outlines, key takeaways, and visual layouts.",
-    compiledPrompt: "Compile key performance milestones and project deliverables into an executive-ready slide deck outline with speaker notes",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Write a 10-slide outline about [topic] for [audience]. For each slide give a title, 3 short points and speaker notes.",
   },
   {
     id: "work-webpage",
     category: "work",
-    title: "Build a webpage / tool",
-    description: "Build a small web page or utility for a purpose",
+    title: "Build a small web page",
+    description: "Complete HTML you can copy and use",
     iconName: "code",
-    intent: "Build",
-    intentLabel: "💻 Development",
-    intentDesc: "Scaffold interactive frontend components and utility scripts.",
-    compiledPrompt: "Design and implement a responsive web utility with modern styling, clean state management, and ready-to-run code",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Write one complete HTML file for this page: [what it should do]. It must work on phones and need no other files.",
   },
   {
     id: "work-breakdown",
     category: "work",
-    title: "Break down & assign tasks",
-    description: "Split a project into sub-tasks and track owners",
+    title: "Break down a project",
+    description: "Sub-tasks with order and time estimates",
     iconName: "tasks",
-    intent: "Plan",
-    intentLabel: "📝 Task Plan",
-    intentDesc: "Decompose complex initiatives into milestone-driven tasks.",
-    compiledPrompt: "Split our current project milestone into granular sub-tasks, assign priority levels, and draft an ownership checklist",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "Split this project into small tasks: [project]. For each task give the order, an estimate and how I will know it is finished.",
   },
   {
     id: "work-voice",
     category: "work",
     title: "Reply in my voice",
-    description: "Let my AI Twin draft replies; I confirm anything risky",
+    description: "Draft replies in your own style",
     iconName: "chat",
-    intent: "Draft",
-    intentLabel: "✍️ AI Twin",
-    intentDesc: "Draft contextual responses in your personal tone.",
-    compiledPrompt: "Analyze incoming messages and craft authentic, empathetic draft replies in my voice, flagging any decisions requiring approval",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "Write a reply to this message in my style. My style: [e.g. short, friendly, Roman Urdu]. Message: [paste it here]",
   },
   {
     id: "work-investment",
     category: "work",
-    title: "Investment / market research",
-    description: "AI + finance experts study a strategy together",
+    title: "Market research",
+    description: "Facts and risks about a market, with sources",
     iconName: "trend",
-    intent: "Research",
-    intentLabel: "📈 Finance",
-    intentDesc: "Analyze market indicators, equity fundamentals, and risks.",
-    compiledPrompt: "Conduct comparative market valuation and macroeconomic risk analysis for high-growth tech sectors and draft actionable conclusions",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Research this market: [market]. Cover size, main players, trends and risks, each with a source link. Facts only: no advice on what to buy or sell.",
   },
   {
     id: "work-goal",
     category: "work",
-    title: "Drive a goal (deck, launch...)",
-    description: "Break a big goal into milestones and keep pushing",
+    title: "Drive a goal",
+    description: "A weekly check with the next steps",
     iconName: "target",
-    intent: "Drive",
-    intentLabel: "🎯 Goal Driver",
-    intentDesc: "Actively track progress and ping when milestones slip.",
-    compiledPrompt: "Drive our key product launch goal by organizing weekly targets, monitoring delivery status, and proactively pushing next steps",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "My goal: [goal and deadline]. Progress so far: [write it here]. Each week, tell me the next 3 steps and what could make me late.",
   },
   {
     id: "work-inbox",
     category: "work",
-    title: "Inbox triage & follow-ups",
-    description: "Summarize messages and surface what needs a reply",
+    title: "Sort my messages",
+    description: "Paste messages and get what needs a reply",
     iconName: "send",
-    intent: "Triage",
-    intentLabel: "📨 Triage",
-    intentDesc: "Categorize email threads and draft smart follow-up cues.",
-    compiledPrompt: "Review inbox threads, highlight urgent inquiries needing replies today, and provide concise response drafts",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "Sort these messages into urgent, reply this week and no reply needed, and draft a short reply for the urgent ones. Messages: [paste them here]",
   },
   {
     id: "work-timezone",
     category: "work",
-    title: "Cross-timezone relay",
-    description: "Queue messages and log decisions across timezones",
+    title: "Handover note",
+    description: "A clear update for people in another time zone",
     iconName: "globe",
-    intent: "Relay",
-    intentLabel: "🌐 Global Relay",
-    intentDesc: "Keep asynchronous global teams in sync across shift handoffs.",
-    compiledPrompt: "Aggregate end-of-day project decisions and queue comprehensive handover notes for our overseas collaborators",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Turn my notes into a handover for colleagues in another time zone: decisions, open questions, and who does what next. Notes: [paste them here]",
   },
 ];
 
@@ -210,146 +134,98 @@ const LIFE_TEMPLATES: AutomationTemplate[] = [
   {
     id: "life-birthday",
     category: "life",
-    title: "Birthday / anniversary reminder",
-    description: "Remind me ahead of time and suggest a gift",
+    title: "Birthday and gift ideas",
+    description: "Gift ideas before an important date",
     iconName: "cake",
-    intent: "Reminder",
-    intentLabel: "🎂 Reminder",
-    intentDesc: "Track annual celebrations with thoughtful suggestions.",
-    compiledPrompt: "Alert me 7 days before upcoming birthdays and anniversaries, and suggest 3 personalized gift options based on their interests",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "Suggest 3 gift ideas for [person] who likes [interests]. Budget: [amount]. Add a short birthday message.",
   },
   {
     id: "life-health",
     category: "life",
-    title: "Health / habit reminder",
-    description: "Remind me at a set time every day",
+    title: "Daily habit nudge",
+    description: "A short daily message to keep a habit going",
     iconName: "pill",
-    intent: "Habit",
-    intentLabel: "💊 Daily Habit",
-    intentDesc: "Maintain healthy routines with timely micro-checkins.",
-    compiledPrompt: "Send me gentle habit reminders throughout the day for hydration, screen breaks, physical posture, and evening workouts",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "Write me one short, friendly message to keep this habit going today: [habit]. Add one easy way to start.",
   },
   {
     id: "life-family",
     category: "life",
     title: "Check in on family",
-    description: "Regularly check in and alert me if something's off",
+    description: "A weekly idea for staying in touch",
     iconName: "heart",
-    intent: "Care",
-    intentLabel: "🩺 Family Care",
-    intentDesc: "Stay connected with family members and track milestones.",
-    compiledPrompt: "Prompt me every weekend to reach out to family, and keep a shared log of important personal and medical check-ins",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "Give me one warm idea and a ready-to-send message to stay in touch with my family this week. About them: [names and interests]",
   },
   {
     id: "life-together",
     category: "life",
     title: "Plan a get-together",
-    description: "Match everyone's free time and suggest places",
+    description: "Places and an invitation message",
     iconName: "coffee",
-    intent: "Social",
-    intentLabel: "☕ Social Event",
-    intentDesc: "Coordinate schedules and recommend trending venues.",
-    compiledPrompt: "Coordinate free time across group members, suggest top-rated local cafes and restaurants, and format an invitation message",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "Suggest 3 places in [city] for [number] people, with links, and write an invitation message with date and time left blank.",
   },
   {
     id: "life-trip",
     category: "life",
     title: "Plan a trip",
-    description: "Itinerary, stays and budget — collaborate with others",
+    description: "Day-by-day plan with a rough budget",
     iconName: "plane",
-    intent: "Travel",
-    intentLabel: "✈️ Travel Plan",
-    intentDesc: "Build multi-day travel itineraries and cost estimations.",
-    compiledPrompt: "Design an optimized 4-day travel itinerary including recommended stays, flight estimates, activities, and budget guidelines",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Plan a [number]-day trip to [place] for [people] with a budget of [amount]. Give a plan for each day, areas to stay in, and a rough cost table. Link your sources.",
   },
   {
     id: "life-media",
     category: "life",
-    title: "Make an image / short video",
-    description: "Generate visual content I can post to my Feed",
+    title: "Make an image or reel script",
+    description: "A picture plus a caption",
     iconName: "image",
-    intent: "Creative",
-    intentLabel: "🎨 Media Creator",
-    intentDesc: "Generate prompts, visual assets, and video reel scripts.",
-    compiledPrompt: "Generate an aesthetic social media visual prompt along with engaging captions and hashtag suggestions for my Feed",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Make an image of [idea] in [style], then write a caption and 5 hashtags.",
   },
   {
     id: "life-interest",
     category: "life",
     title: "Daily interest brief",
-    description: "Each day, a digest of a topic I care about",
+    description: "Each day, a digest of a topic you care about",
     iconName: "mobile",
-    intent: "Briefing",
-    intentLabel: "📱 Interest Digest",
-    intentDesc: "Daily briefing on personal hobbies, tech, or culture.",
-    compiledPrompt: "Deliver a curated 3-minute morning briefing summarizing breakthrough developments in AI, indie hacking, and open source",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Search the web for the most interesting news of the last day about [topic]. Give 5 items: one sentence each, with the link.",
   },
   {
     id: "life-finance",
     category: "life",
-    title: "Personal finance decision",
-    description: "Think through a spending or money decision together",
+    title: "Think through a purchase",
+    description: "Costs, benefits and questions to ask yourself",
     iconName: "wallet",
-    intent: "Finance",
-    intentLabel: "👛 Personal Finance",
-    intentDesc: "Evaluate budget allocations, investments, and purchase ROI.",
-    compiledPrompt: "Help me evaluate this upcoming financial purchase against my savings goals and provide an objective pros-and-cons analysis",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Help me think through this purchase: [item and price]. List total cost over a year, cheaper alternatives, and questions I should answer before deciding.",
   },
   {
     id: "life-skill",
     category: "life",
-    title: "Learn a skill (goal)",
-    description: "A weekly plan with practice and check-ins",
+    title: "Learn a skill",
+    description: "A weekly plan with practice",
     iconName: "book",
-    intent: "Learn",
-    intentLabel: "🎓 Learning Plan",
-    intentDesc: "Structured multi-week curriculum with accountability.",
-    compiledPrompt: "Create a 4-week structured curriculum to master Next.js 15 and AI agents, including daily practice exercises and weekly milestones",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Make a 4-week plan to learn [skill], with [hours] hours a week. Give daily practice and a small test at the end of each week.",
   },
   {
     id: "life-album",
     category: "life",
-    title: "Memory / photo album",
-    description: "Turn photos into a shareable memory album",
+    title: "Album captions",
+    description: "A story and captions for your photos",
     iconName: "camera",
-    intent: "Memories",
-    intentLabel: "📷 Memory Album",
-    intentDesc: "Organize visual media into chronological highlight albums.",
-    compiledPrompt: "Organize uploaded photos into a curated highlight album with storytelling captions and a shareable summary overview",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "I will describe my photos: [descriptions]. Put them in a good order, give each a short caption, and write a 5-sentence story for the album.",
   },
   {
     id: "life-friend",
     category: "life",
     title: "Be there for a friend",
-    description: "Switch to listening mode when a friend is low",
+    description: "Kind words for a hard time",
     iconName: "moon",
-    intent: "Support",
-    intentLabel: "🌙 Listening Mode",
-    intentDesc: "Thoughtful ideas and empathetic messages to support loved ones.",
-    compiledPrompt: "Provide supportive, non-intrusive message suggestions and care package ideas for a friend going through a tough week",
-    assignedAgent: "@My Personal AI",
+    compiledPrompt: "My friend is going through a hard time: [what happened]. Write 3 short messages I could send that listen and do not lecture, and suggest one practical way to help.",
   },
   {
     id: "life-deals",
     category: "life",
-    title: "Shopping deal watch",
-    description: "Watch a price and alert me when it drops",
+    title: "Deal watch",
+    description: "Looks for offers on something you want",
     iconName: "cart",
-    intent: "Shopping",
-    intentLabel: "🛒 Price Alert",
-    intentDesc: "Track product prices and ping immediately when discounts go live.",
-    compiledPrompt: "Track price drops and active discount vouchers on desired items, and alert me with direct checkout links whenever the price falls",
-    assignedAgent: "@Super Agent",
+    compiledPrompt: "Search the web for current offers on [product] in [country]. List the shop, price and link you found, and the date of each page. Say so if you find no real offer.",
   },
 ];
 
@@ -511,584 +387,360 @@ function renderTemplateIcon(iconName: string) {
   }
 }
 
-export default function AutomationsPage() {
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const DAY_CODES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const KINDS = {
+  manual: "Only when I press Run",
+  daily: "Every day",
+  weekdays: "Monday to Friday",
+  weekly: "Once a week",
+  hours: "Every few hours",
+  cron: "Custom (cron)",
+} as const;
+type Kind = keyof typeof KINDS;
+
+interface Schedule {
+  kind: Kind;
+  time: string; // HH:MM
+  day: number; // 0 = Sunday
+  hours: number;
+  cron: string;
+}
+const DEFAULT_SCHEDULE: Schedule = { kind: "daily", time: "09:00", day: 1, hours: 4, cron: "" };
+
+function toCron(s: Schedule): string {
+  const [h, m] = s.time.split(":").map(Number);
+  if (s.kind === "daily") return `${m} ${h} * * *`;
+  if (s.kind === "weekdays") return `${m} ${h} * * mon-fri`;
+  if (s.kind === "weekly") return `${m} ${h} * * ${DAY_CODES[s.day]}`;
+  if (s.kind === "hours") return `0 */${s.hours} * * *`;
+  return s.kind === "cron" ? s.cron.trim() : "";
+}
+
+/** Read a saved schedule back into the form. Anything unusual stays a custom one. */
+function fromCron(cron: string): Schedule {
+  const base = { ...DEFAULT_SCHEDULE, cron };
+  if (!cron) return { ...base, kind: "manual" };
+  const every = cron.match(/^0 \*\/(\d+) \* \* \*$/);
+  if (every) return { ...base, kind: "hours", hours: Number(every[1]) };
+  const at = cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\S+)$/);
+  if (!at) return { ...base, kind: "cron" };
+  const time = `${at[2].padStart(2, "0")}:${at[1].padStart(2, "0")}`;
+  if (at[3] === "*") return { ...base, kind: "daily", time };
+  if (at[3] === "mon-fri" || at[3] === "1-5") return { ...base, kind: "weekdays", time };
+  const day = DAY_CODES.includes(at[3]) ? DAY_CODES.indexOf(at[3]) : /^[0-7]$/.test(at[3]) ? Number(at[3]) % 7 : -1;
+  return day >= 0 ? { ...base, kind: "weekly", time, day } : { ...base, kind: "cron" };
+}
+
+function describe(cron: string): string {
+  const s = fromCron(cron);
+  if (s.kind === "daily") return `Every day at ${s.time}`;
+  if (s.kind === "weekdays") return `Monday to Friday at ${s.time}`;
+  if (s.kind === "weekly") return `Every ${DAYS[s.day]} at ${s.time}`;
+  if (s.kind === "hours") return `Every ${s.hours} hours`;
+  return s.kind === "cron" ? `Custom: ${cron}` : "Runs only when you press Run";
+}
+
+interface Draft {
+  id?: string;
+  title: string;
+  description: string;
+  category: string;
+  prompt: string;
+  schedule: Schedule;
+  timezone: string;
+}
+
+const when = (iso: string) => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const field = "w-full px-3 py-2 border border-slate-200 rounded-xl text-sm outline-none focus:border-[#00D35A] bg-white";
+
+function AutomationsContent() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"my" | "work" | "life">("work");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [myAutomations, setMyAutomations] = useState<MyAutomationItem[]>(INITIAL_MY_AUTOMATIONS);
-  const [selectedTemplate, setSelectedTemplate] = useState<AutomationTemplate | null>(null);
-  const [runningId, setRunningId] = useState<string | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [runResult, setRunResult] = useState<any | null>(null);
+  const params = useSearchParams();
+  const [tab, setTab] = useState<"my" | "work" | "life">(params.get("tab") === "my" ? "my" : "work");
+  const [query, setQuery] = useState("");
+  const [items, setItems] = useState<MyAutomation[] | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+  const [result, setResult] = useState<{ title: string; output: string; conversation_id?: string } | null>(null);
 
-  // Detail / Composer State
-  const [editablePrompt, setEditablePrompt] = useState("");
-  const [currentSchedule, setCurrentSchedule] = useState("Run now");
-  const [currentIntent, setCurrentIntent] = useState("");
-  const [assignedAgent, setAssignedAgent] = useState("@My Personal AI");
-  const [showScheduleDropdown, setShowScheduleDropdown] = useState(false);
-  const [showIntentDropdown, setShowIntentDropdown] = useState(false);
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+  const say = (text: string) => {
+    setToast(text);
+    setTimeout(() => setToast(""), 3500);
   };
 
-  const loadAutomations = async () => {
+  const load = useCallback(async () => {
     try {
-      const items = await api.listAutomations();
-      if (items && items.length > 0) {
-        setMyAutomations(
-          items.map((i: any) => ({
-            id: i.id,
-            title: i.title,
-            schedule: i.schedule_cron || "Daily at 09:00",
-            agent: i.agent_name || "Super Agent",
-            enabled: i.is_active,
-            last_run_at: i.last_run_at,
-            last_result: i.last_result,
-          }))
-        );
-      }
-    } catch (err) {
-      console.warn("Backend automations offline, using local fallback:", err);
+      setItems(await api.listAutomations());
+      setError("");
+    } catch (e: any) {
+      setError(e.message);
     }
-  };
-
-  useEffect(() => {
-    loadAutomations();
   }, []);
 
-  const openTemplateComposer = (template: AutomationTemplate) => {
-    setSelectedTemplate(template);
-    setEditablePrompt(template.compiledPrompt);
-    setCurrentIntent(template.intent);
-    setAssignedAgent(template.assignedAgent);
-    setCurrentSchedule("Run now");
-  };
-
-  const toggleMyAutomation = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    try {
-      const updated = await api.toggleAutomation(id);
-      setMyAutomations((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, enabled: updated.is_active } : item))
-      );
-      showToast(`Automation ${updated.is_active ? "activated" : "paused"}`);
-    } catch {
-      setMyAutomations((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, enabled: !item.enabled } : item))
-      );
+  useEffect(() => {
+    if (!token()) {
+      router.replace("/auth/login?next=/automations");
+      return;
     }
-  };
+    load();
+  }, [load, router]);
 
-  const handleRunNow = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setRunningId(id);
-    showToast("Executing automation with autonomous agent...");
+  const act = async (id: string, work: () => Promise<void>) => {
+    setBusyId(id);
+    setError("");
     try {
-      const res = await api.runAutomation(id);
-      setRunResult(res);
-      showToast("Automation execution finished successfully!");
-      loadAutomations();
-    } catch (err: any) {
-      showToast(err.message || "Failed to execute automation");
+      await work();
+    } catch (e: any) {
+      setError(e.message);
     } finally {
-      setRunningId(null);
+      setBusyId(null);
+      load();
     }
   };
 
-  const handleGeneratePrompt = async () => {
-    if (!selectedTemplate) return;
-    const finalTaskPrompt = `${editablePrompt}\n\n[Auto-Composed Execution Rule]\nRun schedule: ${currentSchedule}. Assigned agent: ${assignedAgent}. Intent: ${currentIntent}. Deliver result as sourced document.`;
-
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft) return;
+    setSaving(true);
+    setError("");
+    const body = {
+      title: draft.title.trim(),
+      description: draft.description,
+      prompt_template: draft.prompt.trim(),
+      schedule_cron: toCron(draft.schedule),
+      timezone: draft.timezone,
+    };
     try {
-      await api.createAutomation({
-        title: selectedTemplate.title,
-        description: selectedTemplate.description,
-        prompt_template: editablePrompt,
-        schedule_cron: currentSchedule,
-        category: selectedTemplate.category,
-        is_active: true,
-      });
-      showToast("Automation created & saved to workspace!");
-      loadAutomations();
-    } catch (err) {
-      console.warn("Could not save to backend:", err);
+      const saved = draft.id ? await api.updateAutomation(draft.id, body) : await api.createAutomation({ ...body, category: draft.category });
+      say(saved.next_run_at && saved.is_active ? `Saved. First run: ${when(saved.next_run_at)}` : "Saved");
+      setDraft(null);
+      setTab("my");
+      load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
     }
-
-    // Store in localStorage so Chat page can automatically populate or execute
-    if (typeof window !== "undefined") {
-      localStorage.setItem("pending_agent_task", finalTaskPrompt);
-      localStorage.setItem("selected_agent_name", assignedAgent.replace("@", ""));
-    }
-    router.push("/chat");
   };
 
-  // Filter templates
-  const workFiltered = WORK_TEMPLATES.filter(
-    (t) =>
-      t.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.description.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  const lifeFiltered = LIFE_TEMPLATES.filter(
-    (t) =>
-      t.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.description.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  const myFiltered = myAutomations.filter((a) =>
-    a.title.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const q = query.trim().toLowerCase();
+  const templates = (tab === "life" ? LIFE_TEMPLATES : WORK_TEMPLATES).filter((t) => `${t.title} ${t.description}`.toLowerCase().includes(q));
+  const mine = (items ?? []).filter((i) => i.title.toLowerCase().includes(q));
+  const blanks = draft?.prompt.match(/\[[^\]\n]+\]/g) ?? [];
+  const setSchedule = (change: Partial<Schedule>) => setDraft((d) => d && { ...d, schedule: { ...d.schedule, ...change } });
 
   return (
     <div className="flex h-screen bg-[#F8FAFC] overflow-hidden text-slate-800">
-      {/* 1. Global Navigation Rail */}
       <NavigationRail />
-
-      {/* 2. Main Automations Canvas */}
       <div className="flex-1 flex flex-col h-screen overflow-y-auto">
-        {/* Top Header Bar */}
-        <header className="sticky top-0 bg-white/95 backdrop-blur-md z-20 px-8 py-5 border-b border-slate-200/80 flex items-center justify-between">
-          <div className="flex items-center gap-6">
-            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Automations</h1>
-
-            {/* Segmented Filter Pills */}
-            <div className="flex items-center gap-2">
-              {/* My Automations */}
+        <header className="sticky top-0 bg-white/95 backdrop-blur-md z-20 px-4 sm:px-8 py-4 border-b border-slate-200/80 flex flex-wrap items-center gap-4">
+          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Automations</h1>
+          <div className="flex items-center gap-2">
+            {([["my", `Mine${items?.length ? ` (${items.length})` : ""}`], ["work", "Work ideas"], ["life", "Life ideas"]] as const).map(([id, label]) => (
               <button
+                key={id}
                 type="button"
                 onClick={() => {
-                  setActiveTab("my");
-                  setSelectedTemplate(null);
+                  setTab(id);
+                  setDraft(null);
+                  setError("");
                 }}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs ${
-                  activeTab === "my" && !selectedTemplate
-                    ? "bg-[#00D35A] text-white shadow-emerald-200"
-                    : "bg-white text-slate-700 border border-slate-200/90 hover:bg-slate-50"
-                }`}
+                className={`px-4 py-1.5 rounded-full text-xs font-semibold ${tab === id && !draft ? "bg-[#00D35A] text-white" : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"}`}
               >
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />
-                </svg>
-                <span>My Automations</span>
+                {label}
               </button>
-
-              {/* Work */}
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab("work");
-                  setSelectedTemplate(null);
-                }}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs ${
-                  activeTab === "work" && !selectedTemplate
-                    ? "bg-[#00D35A] text-white shadow-emerald-200"
-                    : "bg-white text-slate-700 border border-slate-200/90 hover:bg-slate-50"
-                }`}
-              >
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M20.25 14.15v4.25c0 1.094-.787 2.036-1.872 2.18-2.087.277-4.216.42-6.378.42s-4.291-.143-6.378-.42c-1.085-.144-1.872-1.086-1.872-2.18v-4.25m16.5 0a2.18 2.18 0 00.75-1.661V8.706c0-1.081-.768-2.015-1.837-2.175a48.114 48.114 0 00-3.413-.387m4.5 8.006c-.194.165-.42.295-.673.38A23.978 23.978 0 0112 15.75c-2.648 0-5.195-.429-7.577-1.22a2.016 2.016 0 01-.673-.38m0 0A2.18 2.18 0 013 12.489V8.706c0-1.081.768-2.015 1.837-2.175a48.111 48.111 0 013.413-.387m7.5 0V5.25A2.25 2.25 0 0013.5 3h-3a2.25 2.25 0 00-2.25 2.25v.894m7.5 0a48.667 48.667 0 00-7.5 0" />
-                </svg>
-                <span>Work</span>
-              </button>
-
-              {/* Life */}
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab("life");
-                  setSelectedTemplate(null);
-                }}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs ${
-                  activeTab === "life" && !selectedTemplate
-                    ? "bg-[#00D35A] text-white shadow-emerald-200"
-                    : "bg-white text-slate-700 border border-slate-200/90 hover:bg-slate-50"
-                }`}
-              >
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25" />
-                </svg>
-                <span>Life</span>
-              </button>
-            </div>
+            ))}
           </div>
-
-          {/* Search Box on Right */}
-          <div className="relative w-72">
-            <svg
-              className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              viewBox="0 0 24 24"
+          <div className="flex items-center gap-2 ml-auto">
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className="w-28 sm:w-40 px-4 py-2 bg-slate-50 border border-slate-200 rounded-full text-xs outline-none focus:border-[#00D35A]" />
+            <button
+              type="button"
+              onClick={() => setDraft({ title: "", description: "", category: "work", prompt: "", schedule: DEFAULT_SCHEDULE, timezone: localZone() })}
+              className="px-4 py-2 rounded-full bg-[#00D35A] hover:bg-[#00be51] text-white text-xs font-semibold whitespace-nowrap"
             >
-              <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-            </svg>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search automations..."
-              className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/90 rounded-full text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00D35A] focus:bg-white transition"
-            />
+              New automation
+            </button>
           </div>
         </header>
 
-        {/* Toast Notification */}
-        {toastMessage && (
-          <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-full shadow-2xl animate-fade-in flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#00D35A] animate-ping" />
-            <span>{toastMessage}</span>
-          </div>
-        )}
+        {toast && <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-full shadow-2xl">{toast}</div>}
 
-        {/* Live Execution Result Modal */}
-        {runResult && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-600">
-                    <CheckCircle2 className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-sm text-slate-900">{runResult.title}</h3>
-                    <p className="text-[11px] text-slate-400">Executed by {runResult.agent_name}</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setRunResult(null)}
-                  className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500"
-                >
+        {result && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" onClick={() => setResult(null)}>
+            <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-100">
+                <h2 className="font-bold text-sm text-slate-900">{result.title}</h2>
+                <button type="button" onClick={() => setResult(null)} aria-label="Close" className="w-7 h-7 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500">
                   <X className="w-4 h-4" />
                 </button>
               </div>
-
-              <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 max-h-60 overflow-y-auto mb-4 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
-                {runResult.output}
+              <div className="overflow-y-auto py-4 text-xs text-slate-700 leading-relaxed break-words">
+                <Markdown text={result.output} />
               </div>
-
-              <div className="flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setRunResult(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                >
-                  Close
+              {result.conversation_id && (
+                <button type="button" onClick={() => router.push(`/chat?conversationId=${result.conversation_id}`)} className="self-end px-5 py-2 rounded-full text-xs font-semibold bg-[#00D35A] hover:bg-[#00be51] text-white">
+                  Continue in chat
                 </button>
-                {runResult.conversation_id && (
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/chat?conversationId=${runResult.conversation_id}`)}
-                    className="px-4 py-2 rounded-xl text-xs font-bold bg-[#00D35A] hover:bg-[#00be51] text-white flex items-center gap-1.5 shadow-sm"
-                  >
-                    <span>Open in Chat</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           </div>
         )}
 
-        {/* Content Body */}
-        <div className="flex-1 p-8 max-w-7xl w-full mx-auto">
-          {/* VIEW 1: Detail Composer View when Template Clicked (Screenshot 4) */}
-          {selectedTemplate ? (
-            <div className="max-w-2xl mx-auto bg-white border border-slate-200/90 rounded-3xl p-7 shadow-sm animate-in fade-in zoom-in-95 duration-200">
-              {/* Header with Back Arrow */}
-              <div className="flex items-center gap-3 mb-6">
+        <main className="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto">
+          {error && <p className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-2xl px-4 py-3">{error}</p>}
+
+          {draft ? (
+            <form onSubmit={save} className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-3xl p-6 sm:p-7 space-y-5">
+              <h2 className="text-base font-bold text-slate-900">{draft.id ? "Edit automation" : draft.title || "New automation"}</h2>
+              <label className="block text-xs font-semibold text-slate-700">
+                Name
+                <input required minLength={2} maxLength={255} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} className={`${field} mt-1 font-normal`} />
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">
+                What should the agent do?
+                <textarea required rows={6} maxLength={20000} value={draft.prompt} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} className={`${field} mt-1 font-normal leading-relaxed`} />
+                {blanks.length > 0 && <span className="block mt-1.5 font-normal text-amber-700">Fill in the parts in brackets first: {blanks.join(", ")}</span>}
+              </label>
+              <fieldset>
+                <legend className="text-xs font-semibold text-slate-700 mb-1">When?</legend>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select aria-label="How often" value={draft.schedule.kind} onChange={(e) => setSchedule({ kind: e.target.value as Kind })} className={`${field} !w-auto`}>
+                    {Object.entries(KINDS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                  </select>
+                  {draft.schedule.kind === "weekly" && (
+                    <select aria-label="Day" value={draft.schedule.day} onChange={(e) => setSchedule({ day: Number(e.target.value) })} className={`${field} !w-auto`}>
+                      {DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+                    </select>
+                  )}
+                  {["daily", "weekdays", "weekly"].includes(draft.schedule.kind) && (
+                    <input aria-label="Time" type="time" required value={draft.schedule.time} onChange={(e) => setSchedule({ time: e.target.value })} className={`${field} !w-auto`} />
+                  )}
+                  {draft.schedule.kind === "hours" && (
+                    <select aria-label="Hours" value={draft.schedule.hours} onChange={(e) => setSchedule({ hours: Number(e.target.value) })} className={`${field} !w-auto`}>
+                      {[2, 3, 4, 6, 8, 12].map((h) => <option key={h} value={h}>{h} hours</option>)}
+                    </select>
+                  )}
+                  {draft.schedule.kind === "cron" && (
+                    <input aria-label="Cron" required placeholder="0 9 1 * *" value={draft.schedule.cron} onChange={(e) => setSchedule({ cron: e.target.value })} className={`${field} !w-40 font-mono`} />
+                  )}
+                </div>
+                {draft.schedule.kind !== "manual" && <p className="text-xs text-slate-500 mt-1.5">Times are for {draft.timezone.replace(/_/g, " ")}.</p>}
+              </fieldset>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button disabled={saving || blanks.length > 0} className="px-6 py-2.5 rounded-full bg-[#00D35A] hover:bg-[#00be51] text-white text-sm font-semibold disabled:opacity-50">
+                  {saving ? "Saving..." : "Save automation"}
+                </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedTemplate(null)}
-                  className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 transition"
-                  title="Back to Automations"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
-                  </svg>
-                </button>
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">{selectedTemplate.title}</h2>
-                  <p className="text-xs text-slate-500">Edit chips below — the prompt rewrites itself</p>
-                </div>
-              </div>
-
-              {/* Compiled Prompt Box */}
-              <div className="bg-[#FAFBFD] border border-slate-200/80 rounded-2xl p-5 mb-6">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-[11px] font-bold text-slate-400 tracking-wider">COMPILED PROMPT</span>
-                  <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 text-[10px] font-bold rounded-md flex items-center gap-1 border border-emerald-200/60">
-                    <span>#</span>
-                    <span>AUTO-COMPOSED</span>
-                  </span>
-                </div>
-
-                {/* Editable main prompt */}
-                <textarea
-                  value={editablePrompt}
-                  onChange={(e) => setEditablePrompt(e.target.value)}
-                  rows={3}
-                  className="w-full bg-transparent text-sm text-slate-800 leading-relaxed font-normal focus:outline-none resize-none"
-                />
-
-                {/* Dotted separator */}
-                <div className="border-t border-dotted border-slate-200 my-3" />
-
-                {/* Execution Rule in green */}
-                <div className="text-xs font-medium text-[#00A843] leading-relaxed flex items-start gap-1.5">
-                  <span className="text-sm font-bold">+</span>
-                  <span>
-                    Run schedule: {currentSchedule}. Assign this to agent {assignedAgent}. Deliver the result as a sourced, co-editable document. Run once, then stop.
-                  </span>
-                </div>
-              </div>
-
-              {/* INTENT Section */}
-              <div className="mb-5">
-                <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  INTENT <span className="normal-case font-normal text-slate-400">what</span>
-                </label>
-                <div className="relative inline-block">
-                  <button
-                    type="button"
-                    onClick={() => setShowIntentDropdown(!showIntentDropdown)}
-                    className="px-3.5 py-1.5 bg-emerald-50/70 border border-emerald-300/80 rounded-full text-xs font-semibold text-emerald-800 flex items-center gap-1.5 hover:bg-emerald-100 transition"
-                  >
-                    <span>{selectedTemplate.intentLabel}</span>
-                    <svg className="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" />
-                    </svg>
-                  </button>
-
-                  {showIntentDropdown && (
-                    <div className="absolute top-9 left-0 w-52 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30 text-xs">
-                      {["Research", "Briefing", "Task Breakdown", "Monitor", "Draft", "Travel Plan", "Creative Media"].map((intentOption) => (
-                        <button
-                          key={intentOption}
-                          type="button"
-                          onClick={() => {
-                            setCurrentIntent(intentOption);
-                            setShowIntentDropdown(false);
-                          }}
-                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 rounded-lg text-slate-700 transition"
-                        >
-                          {intentOption}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 mt-1.5">
-                  <strong className="text-slate-700">{selectedTemplate.intent}:</strong> {selectedTemplate.intentDesc}
-                </p>
-              </div>
-
-              {/* SCHEDULE Section */}
-              <div className="mb-8">
-                <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                  SCHEDULE <span className="normal-case font-normal text-slate-400">when</span>
-                </label>
-                <div className="relative inline-block">
-                  <button
-                    type="button"
-                    onClick={() => setShowScheduleDropdown(!showScheduleDropdown)}
-                    className="px-3.5 py-1.5 bg-emerald-50/70 border border-emerald-300/80 rounded-full text-xs font-semibold text-emerald-800 flex items-center gap-1.5 hover:bg-emerald-100 transition"
-                  >
-                    <span>▷</span>
-                    <span>{currentSchedule}</span>
-                    <span className="text-emerald-600 font-bold">›</span>
-                  </button>
-
-                  {showScheduleDropdown && (
-                    <div className="absolute top-9 left-0 w-60 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30 text-xs">
-                      {["Run now", "Daily at 00:00 (Midnight)", "Daily at 09:00 AM", "Every 4 Hours", "Weekly on Monday", "Custom schedule"].map((sch) => (
-                        <button
-                          key={sch}
-                          type="button"
-                          onClick={() => {
-                            setCurrentSchedule(sch);
-                            setShowScheduleDropdown(false);
-                          }}
-                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 rounded-lg text-slate-700 transition"
-                        >
-                          {sch}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Big Green Generate Prompt Button */}
-              <button
-                type="button"
-                onClick={handleGeneratePrompt}
-                className="w-full py-3.5 bg-[#00D35A] hover:bg-[#00be51] text-white font-bold text-sm rounded-full shadow-md shadow-emerald-200/50 transition-all transform active:scale-[0.99] flex items-center justify-center gap-2"
-              >
-                <span>Generate Prompt</span>
-              </button>
-              <p className="text-center text-[11px] text-slate-400 mt-2.5">
-                A structured prompt will be generated — you can edit it anytime
-              </p>
-            </div>
-          ) : activeTab === "my" ? (
-            /* VIEW 2: My Automations List (Screenshot 2) */
-            <div className="space-y-3.5 max-w-5xl mx-auto">
-              {myFiltered.map((item) => (
-                <div
-                  key={item.id}
+                  disabled={!draft.prompt.trim()}
                   onClick={() => {
-                    const matched = WORK_TEMPLATES.find((t) => t.title === item.title) || WORK_TEMPLATES[0];
-                    openTemplateComposer(matched);
+                    localStorage.setItem("pending_agent_task", draft.prompt);
+                    router.push("/chat");
                   }}
-                  className="bg-white border border-slate-200/90 rounded-[28px] px-6 py-4 flex items-center justify-between hover:border-emerald-300 hover:shadow-sm transition cursor-pointer group"
+                  className="px-5 py-2.5 rounded-full border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
-                  <div className="flex items-center gap-4 flex-1">
-                    {/* Green Lightning Badge */}
-                    <div className="w-10 h-10 rounded-full bg-[#00D35A] text-white flex items-center justify-center flex-shrink-0 shadow-xs">
-                      <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
-                        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-                      </svg>
+                  Try once in chat
+                </button>
+                <button type="button" onClick={() => setDraft(null)} className="px-3 py-2.5 text-sm text-slate-500 hover:text-slate-800">Cancel</button>
+              </div>
+            </form>
+          ) : tab === "my" ? (
+            <div className="space-y-3">
+              {items === null && !error && <p className="text-sm text-slate-500 text-center py-16">Loading...</p>}
+              {mine.map((item) => (
+                <article key={item.id} className="bg-white border border-slate-200 rounded-3xl px-5 py-4">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex-1 min-w-[220px]">
+                      <h3 className="text-sm font-bold text-slate-900">{item.title}</h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {describe(item.schedule_cron)}
+                        {item.is_active && item.next_run_at && `. Next: ${when(item.next_run_at)}`}
+                        {!item.is_active && ". Paused"}
+                      </p>
                     </div>
-
-                    {/* Automation Details */}
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-bold text-slate-900 group-hover:text-emerald-700 transition">
-                          {item.title}
-                        </h3>
-                        <span className="text-slate-400 text-xs font-bold">›</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
-                        <svg className="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24">
-                          <circle cx="12" cy="12" r="9" />
-                          <path strokeLinecap="round" d="M12 6v6l4 2" />
-                        </svg>
-                        <span>{item.schedule}</span>
-                        <span>•</span>
-                        <span className="text-slate-600 font-medium">{item.agent}</span>
-                        {item.last_run_at && (
-                          <>
-                            <span>•</span>
-                            <span className="text-emerald-600 font-medium text-[11px]">
-                              Run {new Date(item.last_run_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Actions: Run Now + Toggle */}
-                  <div className="flex items-center gap-3 flex-shrink-0">
                     <button
                       type="button"
-                      disabled={runningId === item.id}
-                      onClick={(e) => handleRunNow(item.id, e)}
-                      className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 transition flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
-                      title="Run automation immediately"
+                      disabled={busyId === item.id || item.last_status === "running"}
+                      onClick={() => act(item.id, async () => setResult({ ...(await api.runAutomation(item.id)), title: item.title }))}
+                      className="px-4 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-50"
                     >
-                      {runningId === item.id ? (
-                        <>
-                          <span className="w-3 h-3 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
-                          <span>Running...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-3 h-3 fill-current text-emerald-700" />
-                          <span>Run Now</span>
-                        </>
-                      )}
+                      {busyId === item.id || item.last_status === "running" ? "Working..." : "Run"}
                     </button>
-
-                    {/* Toggle Switch */}
                     <button
                       type="button"
-                      onClick={(e) => toggleMyAutomation(item.id, e)}
-                      className={`relative w-12 h-6 rounded-full transition-colors flex-shrink-0 ${
-                        item.enabled ? "bg-[#00D35A]" : "bg-slate-300"
-                      }`}
+                      onClick={() => setDraft({ id: item.id, title: item.title, description: item.description, category: item.category, prompt: item.prompt_template, schedule: fromCron(item.schedule_cron), timezone: item.timezone })}
+                      className="text-xs font-semibold text-slate-600 hover:text-slate-900"
                     >
-                      <div
-                        className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow-sm transition-transform ${
-                          item.enabled ? "translate-x-6" : "translate-x-0.5"
-                        }`}
-                      />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => confirm(`Delete "${item.title}"?`) && act(item.id, async () => api.deleteAutomation(item.id).then(() => say("Deleted")))}
+                      className="text-xs font-semibold text-red-600 hover:underline"
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={item.is_active}
+                      aria-label={item.is_active ? "Pause" : "Turn on"}
+                      onClick={() => act(item.id, async () => {
+                        const u = await api.toggleAutomation(item.id);
+                        say(u.is_active ? (u.next_run_at ? `On. Next run: ${when(u.next_run_at)}` : "On") : "Paused");
+                      })}
+                      className={`relative w-11 h-6 rounded-full transition-colors ${item.is_active ? "bg-[#00D35A]" : "bg-slate-300"}`}
+                    >
+                      <span className={`absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full shadow-sm transition-transform ${item.is_active ? "translate-x-5" : ""}`} />
                     </button>
                   </div>
-                </div>
+                  {item.last_status === "failed" && <p className="mt-2 text-xs text-red-700">Last run failed{item.last_run_at && ` (${when(item.last_run_at)})`}: {item.last_error}</p>}
+                  {item.last_status !== "failed" && item.last_result && (
+                    <button type="button" onClick={() => setResult({ title: item.title, output: item.last_result! })} className="mt-2 text-xs font-medium text-[#008f6f] hover:underline">
+                      Last result{item.last_run_at && `, ${when(item.last_run_at)}`}
+                    </button>
+                  )}
+                </article>
               ))}
-
-              {myFiltered.length === 0 && (
-                <div className="text-center py-16 bg-white border border-slate-200/90 rounded-3xl">
-                  <div className="w-12 h-12 rounded-full bg-emerald-50 text-[#00D35A] flex items-center justify-center mx-auto mb-3">
-                    <svg className="w-6 h-6 fill-current" viewBox="0 0 24 24">
-                      <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-                    </svg>
-                  </div>
-                  <h3 className="text-base font-bold text-slate-900">No active automations found</h3>
-                  <p className="text-xs text-slate-500 mt-1">Select any Work or Life template to activate a recurring automated task.</p>
+              {items !== null && mine.length === 0 && (
+                <div className="text-center py-16 bg-white border border-slate-200 rounded-3xl">
+                  <h2 className="font-bold text-slate-900">{q ? "Nothing found" : "No automations yet"}</h2>
+                  {!q && <p className="text-sm text-slate-500 mt-1">Start from an idea, or make your own. Results arrive in your chat.</p>}
+                  {!q && <button type="button" onClick={() => setTab("work")} className="mt-4 px-5 py-2 rounded-full bg-[#00D35A] text-white text-sm font-semibold">See ideas</button>}
                 </div>
               )}
             </div>
-          ) : activeTab === "work" ? (
-            /* VIEW 3: Work Templates Grid (Screenshot 1) */
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {workFiltered.map((template) => (
-                <div
-                  key={template.id}
-                  onClick={() => openTemplateComposer(template)}
-                  className="bg-white border border-slate-200/90 rounded-[26px] p-6 hover:border-emerald-400 hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
-                >
-                  <div>
-                    {/* Icon in soft circle */}
-                    <div className="w-10 h-10 rounded-2xl bg-emerald-50 flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
-                      {renderTemplateIcon(template.iconName)}
-                    </div>
-                    {/* Title */}
-                    <h3 className="text-sm font-bold text-slate-900 group-hover:text-emerald-700 transition mb-1.5">
-                      {template.title}
-                    </h3>
-                    {/* Subtitle / Description */}
-                    <p className="text-xs text-slate-500 leading-relaxed">
-                      {template.description}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
           ) : (
-            /* VIEW 4: Life Templates Grid (Screenshot 3) */
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {lifeFiltered.map((template) => (
-                <div
-                  key={template.id}
-                  onClick={() => openTemplateComposer(template)}
-                  className="bg-white border border-slate-200/90 rounded-[26px] p-6 hover:border-emerald-400 hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {templates.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setDraft({ title: t.title, description: t.description, category: t.category, prompt: t.compiledPrompt, schedule: DEFAULT_SCHEDULE, timezone: localZone() })}
+                  className="text-left bg-white border border-slate-200 rounded-3xl p-5 hover:border-emerald-400 hover:shadow-sm transition"
                 >
-                  <div>
-                    {/* Icon in soft circle */}
-                    <div className="w-10 h-10 rounded-2xl bg-emerald-50 flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
-                      {renderTemplateIcon(template.iconName)}
-                    </div>
-                    {/* Title */}
-                    <h3 className="text-sm font-bold text-slate-900 group-hover:text-emerald-700 transition mb-1.5">
-                      {template.title}
-                    </h3>
-                    {/* Subtitle / Description */}
-                    <p className="text-xs text-slate-500 leading-relaxed">
-                      {template.description}
-                    </p>
-                  </div>
-                </div>
+                  <span className="w-10 h-10 rounded-2xl bg-emerald-50 flex items-center justify-center mb-3">{renderTemplateIcon(t.iconName)}</span>
+                  <span className="block text-sm font-bold text-slate-900">{t.title}</span>
+                  <span className="block text-xs text-slate-500 mt-1 leading-relaxed">{t.description}</span>
+                </button>
               ))}
             </div>
           )}
-        </div>
+        </main>
       </div>
     </div>
+  );
+}
+
+export default function AutomationsPage() {
+  return (
+    <Suspense>
+      <AutomationsContent />
+    </Suspense>
   );
 }

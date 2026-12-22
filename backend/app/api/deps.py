@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
+from app.core.redis import drop_redis, get_redis
 from app.core.security import decode_token
 from app.core.config import settings
 from app.models import User
@@ -49,8 +50,8 @@ async def get_current_user(
     if payload.get("type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Wrong token type")
     user = (await db.execute(select(User).where(User.id == payload["sub"]))).scalar_one_or_none()
-    if not user or not user.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive")
+    if not user or not user.is_active or payload.get("ver", 0) != user.token_version:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session is no longer valid")
     return user
 
 
@@ -109,29 +110,11 @@ def rate_key(request) -> str:
 
 
 class RateLimiter:
-    def __init__(self, per_minute: int, redis_url: str | None = None) -> None:
+    def __init__(self, per_minute: int, shared: bool = False) -> None:
         self.per_minute = per_minute
         self.hits: dict[str, deque] = defaultdict(deque)
         self._last_sweep = time.time()
-        self._redis_url = redis_url
-        self._redis = None
-        self._redis_checked_at = 0.0
-
-    async def _redis_client(self):
-        if not self._redis_url:
-            return None
-        now = time.time()
-        if self._redis is None and now - self._redis_checked_at > 60:
-            self._redis_checked_at = now
-            try:
-                import redis.asyncio as aioredis
-
-                client = aioredis.from_url(self._redis_url, socket_connect_timeout=0.5, socket_timeout=0.5)
-                await client.ping()
-                self._redis = client
-            except Exception:  # noqa: BLE001
-                self._redis = None
-        return self._redis
+        self.shared = shared
 
     def _hit_memory(self, key: str, now: float) -> int | None:
         if now - self._last_sweep > 60:  # drop keys idle for a minute so memory cannot grow forever
@@ -150,7 +133,7 @@ class RateLimiter:
         """Record a request. Returns seconds to wait when over the limit, else None."""
         key = rate_key(request)
         now = time.time()
-        r = await self._redis_client()
+        r = await get_redis() if self.shared else None
         if r is not None:
             try:
                 bucket = f"rl:{key}:{int(now // 60)}"
@@ -160,15 +143,18 @@ class RateLimiter:
                 return None if count <= self.per_minute else max(1, 60 - int(now % 60))
             except Exception as e:  # noqa: BLE001
                 log.warning("Redis rate limit failed, using memory: %s", e)
-                self._redis = None
+                await drop_redis()
         return self._hit_memory(key, now)
+
+    def hit_key(self, key: str) -> int | None:
+        """In-process limit for a custom key."""
+        return self._hit_memory(key, time.time())
 
     async def __call__(self, request) -> None:
         if await self.hit(request) is not None:
             raise HTTPException(status_code=429, detail="Rate limit exceeded")
 
 
-rate_limiter = RateLimiter(
-    settings.RATE_LIMIT_PER_MINUTE,
-    redis_url=None if settings.ENVIRONMENT == "test" else settings.REDIS_URL,
-)
+rate_limiter = RateLimiter(settings.RATE_LIMIT_PER_MINUTE, shared=True)
+
+login_limiter = RateLimiter(settings.LOGIN_ATTEMPTS_PER_MINUTE)

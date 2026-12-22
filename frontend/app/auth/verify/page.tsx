@@ -2,6 +2,7 @@
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "../../../lib/api";
+import { pageAfterLogin, saveSession } from "@/lib/session";
 
 function AuthVerifyContent() {
   const router = useRouter();
@@ -20,9 +21,8 @@ function AuthVerifyContent() {
 
       try {
         const result = await api.verifyMagicLink(token);
-        localStorage.setItem("token", result.access_token);
-        localStorage.setItem("refresh_token", result.refresh_token);
-        router.push("/dashboard");
+        saveSession(result);
+        router.push(await pageAfterLogin());
       } catch (e: any) {
         setError(e.message || "Verification failed");
         setTimeout(() => router.push("/auth/login"), 3000);

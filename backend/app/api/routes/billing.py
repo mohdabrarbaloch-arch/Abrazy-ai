@@ -27,11 +27,11 @@ async def plans():
 
 
 @router.post("/checkout")
-async def checkout(plan: str = "pro", user: User = Depends(get_current_user)):
+async def checkout(user: User = Depends(get_current_user)):
     if not settings.BILLING_ENABLED or not settings.STRIPE_SECRET_KEY:
         raise HTTPException(status_code=503, detail="Billing disabled")
-    # In production: create Stripe Checkout Session and return the URL.
-    return {"url": "https://checkout.stripe.com/mock", "plan": plan}
+    # Phase 2: create a Stripe Checkout Session. Until then, never send a customer to a made-up page.
+    raise HTTPException(status_code=501, detail="Payments are not available yet.")
 
 
 STRIPE_TOLERANCE_SECONDS = 300

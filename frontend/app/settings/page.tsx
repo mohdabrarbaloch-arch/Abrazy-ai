@@ -1,167 +1,201 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api } from "../../lib/api";
+import ConnectorIcon from "@/components/ConnectorIcon";
+import ConnectorsModal from "@/components/ConnectorsModal";
+import NavigationRail from "@/components/NavigationRail";
+import { api } from "@/lib/api";
+import { clearSession } from "@/lib/session";
+import { getConnectedIntegrations, type ConnectedIntegration } from "@/lib/connectors";
 
-const PROVIDERS = ["gmail", "slack", "notion", "github"];
+const MODEL_KEYS = [
+  { store: "groq_api_key", label: "Groq", hint: "gsk_..." },
+  { store: "gemini_api_key", label: "Google Gemini", hint: "AIza..." },
+  { store: "openai_api_key", label: "OpenAI", hint: "sk-..." },
+  { store: "anthropic_api_key", label: "Anthropic Claude", hint: "sk-ant-..." },
+];
+
+const card = "bg-white rounded-3xl border border-slate-200 p-6";
+const input = "w-full px-3 py-2 border border-slate-200 rounded-xl outline-none focus:border-[#00D35A] text-sm";
+const primary = "px-5 py-2 rounded-full bg-[#00D35A] hover:bg-[#00be51] text-white text-sm font-semibold disabled:opacity-50";
 
 export default function SettingsPage() {
-  const [integrations, setIntegrations] = useState<any[]>([]);
+  const [apps, setApps] = useState<ConnectedIntegration[]>([]);
+  const [showApps, setShowApps] = useState(false);
+  const [modelKeys, setModelKeys] = useState<Record<string, string>>({});
+  const [saved, setSaved] = useState(false);
   const [keys, setKeys] = useState<any[]>([]);
+  const [label, setLabel] = useState("");
   const [newKey, setNewKey] = useState("");
-  const [customGroqKey, setCustomGroqKey] = useState("");
-  const [customGeminiKey, setCustomGeminiKey] = useState("");
-  const [customOpenaiKey, setCustomOpenaiKey] = useState("");
-  const [customClaudeKey, setCustomClaudeKey] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
 
-  async function load() {
-    try { setIntegrations(await api.listIntegrations()); } catch {}
-    try { setKeys(await api.listKeys()); } catch {}
-  }
-  useEffect(() => {
-    load();
-    if (typeof window !== "undefined") {
-      setCustomGroqKey(localStorage.getItem("groq_api_key") || "");
-      setCustomGeminiKey(localStorage.getItem("gemini_api_key") || "");
-      setCustomOpenaiKey(localStorage.getItem("openai_api_key") || "");
-      setCustomClaudeKey(localStorage.getItem("anthropic_api_key") || "");
+  const guard = async (work: () => Promise<void>) => {
+    setError("");
+    try {
+      await work();
+    } catch (e: any) {
+      setError(e.message);
     }
+  };
+  const loadApps = () => guard(async () => setApps(await getConnectedIntegrations()));
+  const loadKeys = () => guard(async () => setKeys(await api.listKeys()));
+
+  useEffect(() => {
+    loadApps();
+    loadKeys();
+    setModelKeys(Object.fromEntries(MODEL_KEYS.map((k) => [k.store, localStorage.getItem(k.store) || ""])));
   }, []);
 
-  async function connect(p: string) {
-    try {
-      const { url } = await api.connect(p);
-      window.open(url, "_blank");
-    } catch (e: any) { alert(e.message); }
-  }
-
-  async function makeKey() {
-    if (!newKey.trim()) return;
-    await api.createKey({ label: newKey });
-    setNewKey("");
-    load();
-  }
+  const saveModelKeys = () => {
+    for (const { store } of MODEL_KEYS) {
+      const v = modelKeys[store]?.trim();
+      if (v) localStorage.setItem(store, v);
+      else localStorage.removeItem(store);
+    }
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
 
   return (
-    <div className="p-6 max-w-3xl mx-auto space-y-8">
-      <section>
-        <h2 className="text-xl font-semibold mb-3">Integrations</h2>
-        <div className="grid sm:grid-cols-2 gap-3">
-          {PROVIDERS.map((p) => {
-            const active = integrations.find((i) => i.provider === p && i.status === "active");
-            return (
-              <div key={p} className="bg-white rounded-lg border p-4 flex items-center justify-between">
-                <div className="capitalize font-medium">{p}</div>
-                {active ? (
-                  <span className="text-xs text-green-700 bg-green-100 px-2 py-1 rounded">Connected</span>
-                ) : (
-                  <button onClick={() => connect(p)} className="text-xs bg-brand text-white px-3 py-1.5 rounded hover:bg-brand-dark">Connect</button>
-                )}
+    <div className="flex h-screen bg-[#F8FAFC] overflow-hidden text-slate-800">
+      <NavigationRail />
+      <div className="flex-1 overflow-y-auto">
+        <div className="max-w-3xl mx-auto p-6 space-y-6">
+          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Settings</h1>
+          {error && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-2xl px-4 py-3">{error}</p>}
+
+          <section className={card}>
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="font-bold text-slate-900">Connected apps</h2>
+                <p className="text-xs text-slate-500 mt-0.5">Agents prepare messages in these apps. You approve each one before it is sent.</p>
               </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-xs">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">LLM Provider API Keys</h2>
-            <p className="text-xs text-slate-500">Bring Your Own Key (BYOK) for unlimited requests. If empty, free system environment keys are used automatically.</p>
-          </div>
-          <span className="text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full">
-            Dynamic Router Active
-          </span>
-        </div>
-
-        <div className="grid sm:grid-cols-2 gap-4 text-xs">
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">⚡ Groq API Key (LLaMA 3.3)</label>
-            <input
-              type="password"
-              placeholder="gsk_..."
-              value={customGroqKey}
-              onChange={(e) => setCustomGroqKey(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none focus:border-[#00a884] font-mono text-xs"
-            />
-          </div>
-
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">🌟 Google Gemini API Key (2.5 Flash)</label>
-            <input
-              type="password"
-              placeholder="AIzaSy..."
-              value={customGeminiKey}
-              onChange={(e) => setCustomGeminiKey(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none focus:border-[#00a884] font-mono text-xs"
-            />
-          </div>
-
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">🌐 OpenAI API Key (GPT-4o)</label>
-            <input
-              type="password"
-              placeholder="sk-proj-..."
-              value={customOpenaiKey}
-              onChange={(e) => setCustomOpenaiKey(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none focus:border-[#00a884] font-mono text-xs"
-            />
-          </div>
-
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">🔮 Anthropic Claude API Key</label>
-            <input
-              type="password"
-              placeholder="sk-ant-..."
-              value={customClaudeKey}
-              onChange={(e) => setCustomClaudeKey(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none focus:border-[#00a884] font-mono text-xs"
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between mt-4 pt-3 border-t border-slate-100">
-          <span className="text-[11px] text-slate-400">Keys are encrypted & saved securely in your browser session.</span>
-          <button
-            onClick={() => {
-              if (typeof window !== "undefined") {
-                if (customGroqKey) localStorage.setItem("groq_api_key", customGroqKey);
-                else localStorage.removeItem("groq_api_key");
-
-                if (customGeminiKey) localStorage.setItem("gemini_api_key", customGeminiKey);
-                else localStorage.removeItem("gemini_api_key");
-
-                if (customOpenaiKey) localStorage.setItem("openai_api_key", customOpenaiKey);
-                else localStorage.removeItem("openai_api_key");
-
-                if (customClaudeKey) localStorage.setItem("anthropic_api_key", customClaudeKey);
-                else localStorage.removeItem("anthropic_api_key");
-
-                alert("LLM Provider API keys saved successfully!");
-              }
-            }}
-            className="bg-[#00a884] hover:bg-[#008f6f] text-white font-medium text-xs px-4 py-2 rounded-lg transition"
-          >
-            Save LLM Keys
-          </button>
-        </div>
-      </section>
-
-      <section>
-        <h2 className="text-xl font-semibold mb-3">Abrazy Application Keys</h2>
-        <div className="space-y-2">
-          {keys.map((k) => (
-            <div key={k.id} className="bg-white rounded-lg border p-3 flex justify-between text-sm">
-              <span>{k.label || "(untitled)"}</span>
-              <span className="text-muted font-mono">{k.prefix}…</span>
+              <button type="button" onClick={() => setShowApps(true)} className={primary}>Manage</button>
             </div>
-          ))}
+            {apps.length > 0 && (
+              <ul className="mt-4 divide-y divide-slate-100">
+                {apps.map((a) => (
+                  <li key={a.provider} className="py-2.5 flex items-center gap-3 text-sm">
+                    <ConnectorIcon id={a.provider} name={a.provider} size={24} />
+                    <span className="font-medium capitalize">{a.provider}</span>
+                    <span className="text-xs text-slate-500 truncate">{a.account}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className={card}>
+            <h2 className="font-bold text-slate-900">Your own AI model keys</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Optional. Add a key to use that company's models on your own account. Without one, Abrazy uses its own models.
+            </p>
+            <div className="grid sm:grid-cols-2 gap-4 mt-4">
+              {MODEL_KEYS.map((k) => (
+                <label key={k.store} className="block text-xs font-semibold text-slate-700">
+                  {k.label}
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    placeholder={k.hint}
+                    value={modelKeys[k.store] ?? ""}
+                    onChange={(e) => setModelKeys({ ...modelKeys, [k.store]: e.target.value })}
+                    className={`${input} mt-1 font-mono font-normal`}
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-4 mt-4">
+              <p className="text-xs text-slate-500">
+                Saved only in this browser, without encryption. It is sent to our server with each message and not stored there. Do not save keys on a shared computer.
+              </p>
+              <button type="button" onClick={saveModelKeys} className={`${primary} whitespace-nowrap`}>{saved ? "Saved" : "Save keys"}</button>
+            </div>
+          </section>
+
+          <section className={card}>
+            <h2 className="font-bold text-slate-900">Abrazy keys for developers</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Use Abrazy from your own code. A key can do everything your account can, so keep it private.</p>
+            {newKey && (
+              <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+                <p className="text-xs font-semibold text-emerald-900">Copy this key now. It will not be shown again.</p>
+                <div className="flex items-center gap-2 mt-2">
+                  <code className="flex-1 break-all text-xs bg-white border border-emerald-200 rounded-lg px-3 py-2">{newKey}</code>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(newKey);
+                      setCopied(true);
+                    }}
+                    className="px-4 py-2 rounded-full border border-emerald-300 text-xs font-semibold text-emerald-900"
+                  >
+                    {copied ? "Copied" : "Copy"}
+                  </button>
+                </div>
+              </div>
+            )}
+            <ul className="mt-4 divide-y divide-slate-100">
+              {keys.map((k) => (
+                <li key={k.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                  <span className="truncate">{k.label || "No name"}</span>
+                  <span className="flex items-center gap-4">
+                    <code className="text-xs text-slate-500">{k.prefix}...</code>
+                    <button
+                      type="button"
+                      onClick={() => confirm(`Delete the key "${k.label || k.prefix}"? Anything using it stops working.`) && guard(async () => {
+                        await api.deleteKey(k.id);
+                        await loadKeys();
+                      })}
+                      className="text-xs font-semibold text-red-600 hover:underline"
+                    >
+                      Delete
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <form
+              className="flex gap-2 mt-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                guard(async () => {
+                  const made = await api.createKey({ label: label.trim() });
+                  setNewKey(made.key);
+                  setCopied(false);
+                  setLabel("");
+                  await loadKeys();
+                });
+              }}
+            >
+              <input className={input} placeholder="Name for the key, e.g. My website" value={label} maxLength={100} onChange={(e) => setLabel(e.target.value)} />
+              <button disabled={!label.trim()} className={`${primary} whitespace-nowrap`}>Create key</button>
+            </form>
+          </section>
+
+          <section className={card}>
+            <h2 className="font-bold text-slate-900">Security</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Lost a phone or used a shared computer? Log out everywhere, this device included.</p>
+            <button
+              type="button"
+              onClick={() => guard(async () => {
+                await api.logoutAll();
+                clearSession();
+                window.location.href = "/auth/login";
+              })}
+              className="mt-4 px-5 py-2 rounded-full border border-slate-300 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              Log out on all devices
+            </button>
+          </section>
         </div>
-        <div className="flex gap-2 mt-3">
-          <input className="input" placeholder="Key label" value={newKey} onChange={(e) => setNewKey(e.target.value)} />
-          <button onClick={makeKey} className="bg-brand text-white px-4 py-2 rounded-lg text-sm">Create</button>
-        </div>
-      </section>
-      <style>{`.input{border:1px solid #e9edef;border-radius:8px;padding:8px 12px;width:100%;font-size:14px;outline:none}.input:focus{border-color:#00a884}`}</style>
+      </div>
+      <ConnectorsModal
+        isOpen={showApps}
+        onClose={() => {
+          setShowApps(false);
+          loadApps();
+        }}
+      />
     </div>
   );
 }

@@ -20,6 +20,7 @@ class UserOut(BaseModel):
     full_name: str
     is_active: bool
     is_superuser: bool
+    user_metadata: dict | None = None  # onboarding answers; the login page reads onboarding_complete
     created_at: datetime
 
 
@@ -46,8 +47,8 @@ class AgentCreate(BaseModel):
     model: str = "gemma3:4b"
     tools: list[str] = Field(default_factory=list)
     config: dict = Field(default_factory=dict)
-    avatar: str = "🤖"
-    category: str = "General"
+    avatar: str = Field("🤖", max_length=500)
+    category: str = Field("General", max_length=64)
     tags: list[str] = Field(default_factory=list)
     is_public: bool = False
 
@@ -59,8 +60,8 @@ class AgentUpdate(BaseModel):
     model: str | None = None
     tools: list[str] | None = None
     config: dict | None = None
-    avatar: str | None = None
-    category: str | None = None
+    avatar: str | None = Field(None, max_length=500)
+    category: str | None = Field(None, max_length=64)
     tags: list[str] | None = None
     is_public: bool | None = None
 
@@ -86,11 +87,10 @@ class AgentOut(BaseModel):
 # --- Task ---
 class TaskCreate(BaseModel):
     agent_id: str | None = None
-    title: str = Field(min_length=1)
-    description: str = ""
+    title: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=20_000)
     input: dict = Field(default_factory=dict)
-    trigger: str = "manual"
-    cron: str | None = None
+    # Recurring work belongs in /api/automations
 
 
 class TaskOut(BaseModel):

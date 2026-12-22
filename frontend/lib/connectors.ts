@@ -1,85 +1,54 @@
-/**
- * Backend calls for the Connectors modal (`/api/integrations/*`).
- * Every call sends the logged-in user's token; a 401 sends them to the login page.
- */
-import { API_URL } from "@/lib/config";
-import { authHeaders, handleUnauthorized } from "@/lib/api";
+/** Backend calls for connecting outside apps (`/api/integrations/*`). */
+import { authFetch, errorText } from "@/lib/api";
 import type { ConnectorTool } from "@/lib/connectorsData";
+
+/** An app that really works, and how it can be connected on this server. */
+export interface SupportedProvider {
+  id: string;
+  name: string;
+  tool_count: number;
+  oauth: boolean;
+  token_label: string | null;
+  token_help: string;
+}
 
 export interface ConnectedIntegration {
   provider: string;
-  status: string;
+  account: string | null;
   total_tools: number;
   enabled_tools: number;
-  connected_at: string | null;
-}
-
-export interface ConnectResult {
-  success: boolean;
-  error?: string;
-  enabledCount?: number;
-  totalTools?: number;
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API_URL}/api/integrations${path}`, {
-    ...init,
-    headers: authHeaders({ "Content-Type": "application/json", ...(init.headers as Record<string, string>) }),
-  });
-  if (res.status === 401) handleUnauthorized();
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Request failed (${res.status})`);
-  }
+  const res = await authFetch(`/api/integrations${path}`, init);
+  if (!res.ok) throw new Error(await errorText(res));
   return res.json() as Promise<T>;
 }
 
-const enc = (provider: string) => encodeURIComponent(provider.toLowerCase());
+export const getSupportedProviders = async () =>
+  (await call<{ providers: SupportedProvider[] }>("/catalog")).providers;
 
-/** Integrations the current user has connected, with tool counts. */
-export async function getConnectedIntegrations(): Promise<ConnectedIntegration[]> {
-  const data = await call<{ integrations: ConnectedIntegration[] }>("/connected");
-  return data.integrations ?? [];
+export const getConnectedIntegrations = async () =>
+  (await call<{ integrations: ConnectedIntegration[] }>("/connected")).integrations;
+
+/** Connect with a token. The server checks it with the app before saving it. */
+export const connectWithToken = (provider: string, apiKey: string) =>
+  call<{ account: string }>(`/${provider}/connect`, { method: "POST", body: JSON.stringify({ api_key: apiKey }) });
+
+/** Leave for the app's own sign-in page; it returns to /integrations/callback. */
+export async function connectWithSignIn(provider: string): Promise<void> {
+  const { url, state } = await call<{ url: string; state: string }>(`/${provider}/connect`);
+  sessionStorage.setItem("integration_state", state); // checked when the app sends us back
+  window.location.href = url;
 }
 
-/** Connect a provider with an API key, a sandbox token or a custom base URL. */
-export async function directConnectProvider(
-  provider: string,
-  opts: { baseUrl?: string; apiKey?: string; accountEmail?: string } = {}
-): Promise<ConnectResult> {
-  try {
-    const data = await call<{ ok: boolean; enabled_count: number; total_tools: number }>(
-      `/${enc(provider)}/connect`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          base_url: opts.baseUrl || null,
-          api_key: opts.apiKey || null,
-          // Empty means "use my account email" on the backend.
-          account_email: opts.accountEmail || null,
-          provider_id: provider,
-        }),
-      }
-    );
-    return { success: !!data.ok, enabledCount: data.enabled_count, totalTools: data.total_tools };
-  } catch (e: any) {
-    return { success: false, error: e?.message || "Connection failed" };
-  }
-}
+export const finishSignIn = (provider: string, code: string, state: string) =>
+  call<{ account: string }>(`/${provider}/complete`, { method: "POST", body: JSON.stringify({ code, state }) });
 
-export async function disconnectProvider(provider: string): Promise<void> {
-  await call(`/${enc(provider)}/disconnect`, { method: "POST" });
-}
+export const disconnectProvider = (provider: string) => call(`/${provider}/disconnect`, { method: "POST" });
 
-/** The provider's tool catalog with this user's enabled flags. */
-export async function getProviderTools(provider: string): Promise<ConnectorTool[]> {
-  const data = await call<{ tools: ConnectorTool[] }>(`/${enc(provider)}/tools`);
-  return data.tools ?? [];
-}
+export const getProviderTools = async (provider: string) =>
+  (await call<{ tools: ConnectorTool[] }>(`/${provider}/tools`)).tools;
 
-export async function updateEnabledTools(provider: string, enabledToolIds: string[]): Promise<void> {
-  await call(`/${enc(provider)}/tools`, {
-    method: "PUT",
-    body: JSON.stringify({ enabled_tools: enabledToolIds }),
-  });
-}
+export const updateEnabledTools = (provider: string, enabledToolIds: string[]) =>
+  call(`/${provider}/tools`, { method: "PUT", body: JSON.stringify({ enabled_tools: enabledToolIds }) });

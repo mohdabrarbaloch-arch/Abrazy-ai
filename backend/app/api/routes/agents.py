@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.catalog import team_templates
 from app.api.access import agent_visible_to, get_owned, get_visible_agent
 from app.api.deps import get_current_user, get_optional_user
 from app.core.db import get_db
@@ -116,6 +117,12 @@ async def delete_agent(agent_id: str, user: User = Depends(get_current_user), db
 
 
 # --- AGENT TEAMS ---
+
+@router.get("/teams/templates", response_model=list[dict])
+async def list_team_templates():
+    """Ready-made teams of official agents. The same for everyone, so no login is needed."""
+    return team_templates()
+
 
 @router.get("/teams/list", response_model=list[dict])
 async def list_agent_teams(

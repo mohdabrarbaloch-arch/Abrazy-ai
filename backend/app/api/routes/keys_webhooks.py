@@ -17,7 +17,7 @@ from app.core.db import get_db
 from app.core.security import generate_api_key, hash_api_key
 from app.models import ApiKey, Integration, Task, User
 from app.schemas import ApiKeyCreate, ApiKeyCreated, ApiKeyOut
-from app.workers import tasks as worker_tasks
+from app.workers.jobs import enqueue
 
 router = APIRouter(tags=["keys-webhooks"])
 
@@ -101,13 +101,5 @@ async def inbound_webhook(integration_id: str, request: Request, db: AsyncSessio
     db.add(task)
     await db.commit()
     await db.refresh(task)
-    try:
-        import redis
-
-        redis.from_url(settings.REDIS_URL).ping()
-        worker_tasks.run_task.delay(task.id)
-    except Exception:
-        import threading
-
-        threading.Thread(target=worker_tasks.run_task_local, args=(task.id,), daemon=True).start()
+    await enqueue("task", task.id)
     return {"ok": True, "task_id": task.id}

@@ -9,8 +9,10 @@ import ConnectorsModal from "@/components/ConnectorsModal";
 import GroupCreationModal from "@/components/GroupCreationModal";
 import SearchMediaDrawer from "@/components/SearchMediaDrawer";
 import ChatHeaderFlyout from "@/components/ChatHeaderFlyout";
-import { API_URL } from "@/lib/config";
-import { api, authHeaders, handleUnauthorized } from "@/lib/api";
+import ActionCard from "@/components/ActionCard";
+import AgentAvatar from "@/components/AgentAvatar";
+import Markdown from "@/components/Markdown";
+import { api, errorText, token, type AgentInfo } from "@/lib/api";
 import { GroqLogo, GeminiLogo, OpenAILogo, ClaudeLogo } from "@/components/BrandLogos";
 import { Users, Search, Image as ImageIcon, Globe, Cpu, Sparkles, BrainCircuit, Check, Zap, FileText } from "lucide-react";
 
@@ -21,29 +23,49 @@ interface Message {
   timestamp: string;
   senderName?: string;
   senderAvatar?: string;
-  isVideoArtifact?: boolean;
+  senderId?: string;
   artifacts?: any[];
+  /** Something went wrong: shown as an error, with the message to send again */
+  failed?: { retry: string };
 }
+
+interface ModelOption {
+  id: string;
+  name: string;
+  provider: string;
+  ready: boolean;
+}
+
+const KEY_NAMES: Record<string, string> = {
+  groq: "groq_api_key",
+  gemini: "gemini_api_key",
+  openai: "openai_api_key",
+  anthropic: "anthropic_api_key",
+};
+const ownKey = (provider: string) => (KEY_NAMES[provider] && localStorage.getItem(KEY_NAMES[provider])) || undefined;
+const clock = (d: Date = new Date()) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const TEXT_FILE = /\.(txt|md|csv|tsv|json|ya?ml|xml|html?|css|jsx?|tsx?|py|java|c|cpp|h|go|rs|rb|php|sql|sh|log|ini|toml)$/i;
+const MAX_FILE_CHARS = 15000;
 
 interface ChatItem {
   id: string;
   type: "agent" | "peer";
   name: string;
   avatar: string;
-  avatarBg?: string;
-  avatarImage?: string;
   lastMessage: string;
-  draftTag?: string;
-  quotedTag?: string;
   timestamp: string;
-  isTimestampGreen?: boolean;
-  isMessageGreen?: boolean;
-  hasCheckmark?: boolean;
   status: "online" | "offline";
-  isPlusUser?: boolean;
-  isPinned?: boolean;
   is_group?: boolean;
   member_agent_ids?: string[];
+}
+
+function ModelLogo({ provider }: { provider?: string }) {
+  const cls = "w-3.5 h-3.5 flex-shrink-0";
+  if (provider === "groq") return <GroqLogo className={cls} />;
+  if (provider === "gemini") return <GeminiLogo className={cls} />;
+  if (provider === "openai") return <OpenAILogo className={`${cls} text-slate-800`} />;
+  if (provider === "anthropic") return <ClaudeLogo className={cls} />;
+  return <Cpu className={`${cls} text-blue-600`} />;
 }
 
 function ChatPageContent() {
@@ -51,35 +73,29 @@ function ChatPageContent() {
   const searchParams = useSearchParams();
   const agentIdParam = searchParams ? searchParams.get("agentId") : null;
   const agentNameParam = searchParams ? searchParams.get("agentName") : null;
-  const agentAvatarParam = searchParams ? searchParams.get("agentAvatar") : null;
+  const conversationIdParam = searchParams ? searchParams.get("conversationId") : null;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Active chat state
-  const [selectedChatId, setSelectedChatId] = useState<string>("1");
+  const [selectedChatId, setSelectedChatId] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
   const [filterType, setFilterType] = useState<"all" | "agents" | "peers">("all");
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [messageInput, setMessageInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
-  const [agentMode, setAgentMode] = useState<"Groq LLaMA" | "Gemini 2.5" | "Instant" | "Auto" | "Deep Think" | "Claude 3.5" | "GPT-4o">("Groq LLaMA");
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [modelId, setModelId] = useState<string>("auto");
   const [showModeDropdown, setShowModeDropdown] = useState(false);
   const [activeToolStatus, setActiveToolStatus] = useState<{ tool: string; label: string } | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showPromptTemplates, setShowPromptTemplates] = useState(false);
-  const [showThoughts, setShowThoughts] = useState(false);
-  const [videoSlideIndex, setVideoSlideIndex] = useState<number>(1); // 1, 2, or 3
-  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
-  const [videoSeconds, setVideoSeconds] = useState(24);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [feedbackGiven, setFeedbackGiven] = useState<"up" | "down" | null>(null);
-  const [isSaved, setIsSaved] = useState(false);
-
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const recognitionRef = useRef<any>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   // Modals & Drawers
   const [showChatOptions, setShowChatOptions] = useState(false);
@@ -90,251 +106,68 @@ function ChatPageContent() {
   const [showGroupCreation, setShowGroupCreation] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Fallback Chat List if offline
-  const DEFAULT_FALLBACK_CHATS: ChatItem[] = [
-    {
-      id: "1",
-      type: "agent",
-      name: "ABraz Baloch's Personal AI",
-      avatar: "🤖",
-      avatarImage: "https://api.dicebear.com/7.x/bottts/svg?seed=AbrazAI&backgroundColor=d1fae5",
-      lastMessage: "Hello! How can I assist you with your project today?",
-      timestamp: "15:46",
-      status: "online",
-      isPinned: true,
-    },
-    {
-      id: "2",
-      type: "agent",
-      name: "Content Creator",
-      avatar: "🎨",
-      avatarBg: "bg-amber-100 text-amber-800",
-      avatarImage: "https://api.dicebear.com/7.x/adventurer/svg?seed=ContentCreator&backgroundColor=fef3c7",
-      lastMessage: "Repo cloned (it's public - ...",
-      hasCheckmark: true,
-      timestamp: "Tue",
-      status: "online",
-    },
-    {
-      id: "3",
-      type: "peer",
-      name: "osamarauf903",
-      avatar: "👤",
-      avatarBg: "bg-amber-900 text-white",
-      avatarImage: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80",
-      lastMessage: "hi",
-      timestamp: "Sun",
-      status: "online",
-    },
-    {
-      id: "4",
-      type: "peer",
-      name: "muhammad...",
-      avatar: "M",
-      avatarBg: "bg-[#5850A2] text-white",
-      avatarImage: "https://api.dicebear.com/7.x/notionists/svg?seed=Muhammad&backgroundColor=e0e7ff",
-      lastMessage: "https://youtu.be/dZyQNy3-...",
-      timestamp: "Fri",
-      status: "online",
-      isPlusUser: true,
-    },
-    {
-      id: "5",
-      type: "agent",
-      name: "Short Video Editing",
-      avatar: "🎬",
-      avatarBg: "bg-cyan-100 text-cyan-800",
-      avatarImage: "https://api.dicebear.com/7.x/lorelei/svg?seed=VideoEdit&backgroundColor=cffafe",
-      lastMessage: "Video generation is still block...",
-      timestamp: "Fri",
-      status: "online",
-    },
-    {
-      id: "6",
-      type: "agent",
-      name: "Litigation Assistant",
-      avatar: "⚖️",
-      avatarBg: "bg-rose-100 text-rose-800",
-      avatarImage: "https://api.dicebear.com/7.x/notionists/svg?seed=Litigation&backgroundColor=ffe4e6",
-      lastMessage: "Hi! How can I help you today?",
-      timestamp: "09/17/26",
-      status: "online",
-    },
-    {
-      id: "7",
-      type: "agent",
-      name: "Video Optimization",
-      avatar: "🚀",
-      avatarBg: "bg-pink-100 text-pink-800",
-      avatarImage: "https://api.dicebear.com/7.x/adventurer/svg?seed=VideoOpt&backgroundColor=fce7f3",
-      lastMessage: "Your AI video is ready!...",
-      timestamp: "09/17/26",
-      status: "online",
-    },
-    {
-      id: "8",
-      type: "agent",
-      name: "Webpage Designer",
-      avatar: "💻",
-      avatarBg: "bg-emerald-100 text-emerald-800",
-      avatarImage: "https://api.dicebear.com/7.x/lorelei/svg?seed=WebDesign&backgroundColor=d1fae5",
-      lastMessage: "[Custom Message]",
-      timestamp: "09/06/26",
-      status: "online",
-    },
-    {
-      id: "9",
-      type: "agent",
-      name: "Full Stack AI Specialist",
-      avatar: "⚡",
-      avatarBg: "bg-sky-100 text-sky-800",
-      avatarImage: "https://api.dicebear.com/7.x/bottts/svg?seed=FullStack&backgroundColor=e0f2fe",
-      lastMessage: "Real LLM activation path...",
-      hasCheckmark: true,
-      timestamp: "09/06/26",
-      status: "online",
-    },
-  ];
+  const [chatItems, setChatItems] = useState<ChatItem[]>([]);
+  const [messagesByChat, setMessagesByChat] = useState<Record<string, Message[]>>({});
+  const [loadError, setLoadError] = useState("");
+  const [phoneView, setPhoneView] = useState<"list" | "chat">("list"); // small screens show one at a time
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
 
-  const [chatItems, setChatItems] = useState<ChatItem[]>(DEFAULT_FALLBACK_CHATS);
+  const selectedChat = chatItems.find((c) => c.id === selectedChatId) || chatItems[0] || {
+    id: "", type: "agent" as const, name: "AI Assistant", avatar: "🤖", lastMessage: "", timestamp: "", status: "online" as const,
+  };
+  const currentMessages = messagesByChat[selectedChatId] || [];
+  const members = (selectedChat.is_group && selectedChat.member_agent_ids || [])
+    .map((id) => agents.find((a) => a.id === id)).filter((a): a is AgentInfo => !!a);
 
-  // Messages per Chat
-  const [messagesByChat, setMessagesByChat] = useState<Record<string, Message[]>>({
-    "1": [
-      {
-        id: "m_abraz_1",
-        role: "assistant",
-        senderName: "ABraz Baloch's Personal AI",
-        content: "Hello! I am ABraz Baloch's Personal AI. How can I assist you with your project or workflow today?",
-        timestamp: "12:00 AM",
-      },
-    ],
-    "2": [
-      {
-        id: "m_cc_1",
-        role: "assistant",
-        senderName: "Content Creator",
-        content: "Repo cloned (it's public - ready to start scheduling social media posts and newsletters).",
-        timestamp: "Tue 10:15",
-      },
-    ],
-    "3": [
-      {
-        id: "m_o_1",
-        role: "peer",
-        senderName: "osamarauf903",
-        content: "hi, how are your autonomous agents running today?",
-        timestamp: "Sun 14:20",
-      },
-    ],
-    "4": [
-      {
-        id: "m_m_1",
-        role: "peer",
-        senderName: "muhammad...",
-        content: "https://youtu.be/dZyQNy3- Check out the autonomous agent pipeline video bro!",
-        timestamp: "Fri 18:05",
-      },
-    ],
-    "5": [
-      {
-        id: "m_sve_1",
-        role: "assistant",
-        senderName: "Short Video Editing AI",
-        content: "Video generation is still blocked on render server. Queued for next GPU cluster slot.",
-        timestamp: "Fri 17:26",
-      },
-    ],
-    "6": [
-      {
-        id: "m_la_1",
-        role: "assistant",
-        senderName: "Litigation Assistant",
-        content: "Hi! How can I help you today with corporate contracts, legal research, or precedents?",
-        timestamp: "09/17/26",
-      },
-    ],
-    "7": [
-      {
-        id: "m_vo_1",
-        role: "assistant",
-        senderName: "Video Optimizer",
-        content: "🎥 Your AI video is ready! 4K export completed with normalized audio tracks.",
-        timestamp: "09/17/26",
-      },
-    ],
-    "8": [
-      {
-        id: "m_wd_1",
-        role: "assistant",
-        senderName: "Webpage Developer",
-        content: "[Custom Message] Next.js 14 app router and Tailwind design system are fully deployed.",
-        timestamp: "09/06/26",
-      },
-    ],
-    "9": [
-      {
-        id: "m_fs_1",
-        role: "assistant",
-        senderName: "Full Stack AI Expert",
-        content: "✓ Real LLM activation path verified on local-first cluster.",
-        timestamp: "09/06/26",
-      },
-    ],
+  // No account, no chats: send visitors to log in
+  useEffect(() => {
+    if (!token()) router.replace("/auth/login?next=/chat");
+    api.models().then((m) => setModels(m.models.map((x) => ({ ...x, ready: x.available || !!ownKey(x.provider) })))).catch(() => {});
+  }, [router]);
+
+  const toChatItem = (c: any): ChatItem => ({
+    id: c.id,
+    type: c.is_group ? "peer" : "agent",
+    name: c.title || c.agent_name || "AI Agent",
+    avatar: c.is_group ? "👥" : c.agent_avatar || "🤖",
+    lastMessage: c.last_message?.content || "",
+    timestamp: clock(new Date(c.last_message?.created_at || c.updated_at)),
+    status: "online",
+    is_group: c.is_group,
+    member_agent_ids: c.member_agent_ids || [],
   });
 
-  const selectedChat = chatItems.find((c) => c.id === selectedChatId) || chatItems[0];
-  const currentMessages = messagesByChat[selectedChatId] || [];
-
-  // Load dynamic conversations from backend database
+  // Load the user's conversations, and open the one the link asks for
+  const loading = useRef(false);
   useEffect(() => {
-    async function loadConversations() {
+    if (!token() || loading.current) return;
+    loading.current = true;
+    (async () => {
       try {
         const convs = await api.listConversations();
-        if (convs && convs.length > 0) {
-          const mapped: ChatItem[] = convs.map((c: any) => ({
-            id: c.id,
-            type: c.is_group ? "peer" : "agent",
-            name: c.title || c.agent_name || "AI Agent",
-            avatar: c.agent_avatar || (c.is_group ? "👥" : "🤖"),
-            lastMessage: c.last_message?.content || "Tap to chat with this agent...",
-            timestamp: c.last_message?.created_at
-              ? new Date(c.last_message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-              : new Date(c.updated_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            status: "online",
-            isPinned: false,
-            is_group: c.is_group,
-            member_agent_ids: c.member_agent_ids || [],
-          }));
-          setChatItems(mapped);
-
-          // Populate initial messages map with last message
-          const initialMsgsMap: Record<string, Message[]> = {};
-          convs.forEach((c: any) => {
-            if (c.last_message) {
-              initialMsgsMap[c.id] = [
-                {
-                  id: c.last_message.id,
-                  role: c.last_message.sender_type === "user" ? "user" : "assistant",
-                  senderName: c.last_message.sender_name,
-                  content: c.last_message.content,
-                  timestamp: new Date(c.last_message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                },
-              ];
-            }
-          });
-          setMessagesByChat((prev) => ({ ...initialMsgsMap, ...prev }));
-
-          if (!agentIdParam) {
-            setSelectedChatId(mapped[0].id);
-          }
+        let open = convs[0];
+        if (conversationIdParam) {
+          open = convs.find((c) => c.id === conversationIdParam) || (await api.getConversation(conversationIdParam));
+        } else if (agentIdParam) {
+          open = convs.find((c) => c.agent_id === agentIdParam && !c.is_group)
+            || (await api.createConversation({ title: agentNameParam || undefined, agent_id: agentIdParam }));
+        } else if (!open) {
+          open = await api.createConversation({ title: "My AI Assistant" });
         }
+        const all = convs.some((c) => c.id === open.id) ? convs : [open, ...convs];
+        setChatItems(all.map(toChatItem));
+        setSelectedChatId(open.id);
+        setLoadError("");
+        if (conversationIdParam || agentIdParam) setPhoneView("chat");
+        if (conversationIdParam || agentIdParam) window.history.replaceState(null, "", "/chat"); // reloading must not start another chat
       } catch (err) {
-        console.warn("Could not load conversations from backend, using fallback:", err);
+        setLoadError((err as Error).message || "Could not load your chats.");
+      } finally {
+        loading.current = false;
       }
-    }
-    loadConversations();
-  }, [agentIdParam]);
+    })();
+    api.listAgents().then(setAgents).catch(() => {});
+  }, [agentIdParam, agentNameParam, conversationIdParam]);
 
   // Load complete message history for active conversation from database
   useEffect(() => {
@@ -349,6 +182,7 @@ function ChatPageContent() {
             role: m.sender_type === "user" ? "user" : "assistant",
             content: m.content,
             senderName: m.sender_name,
+            senderId: m.sender_id,
             timestamp: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
             artifacts: m.artifacts,
           }));
@@ -358,54 +192,20 @@ function ChatPageContent() {
           }));
         }
       } catch (err) {
-        console.warn(`Could not load messages for conversation ${selectedChatId}:`, err);
+        setLoadError((err as Error).message || "Could not load this chat.");
       }
     }
 
     loadMessages();
   }, [selectedChatId]);
 
-  // If redirected from Discover page with agentId/agentName, open chat with that agent!
+  // Back from connecting an app
   useEffect(() => {
-    if (agentIdParam) {
-      const existing = chatItems.find((c) => c.id === agentIdParam || (c as any).agent_id === agentIdParam);
-      if (existing) {
-        setSelectedChatId(existing.id);
-      } else {
-        api.createConversation({
-          title: agentNameParam ? decodeURIComponent(agentNameParam) : "AI Agent",
-          is_group: false,
-          agent_id: agentIdParam,
-        }).then((newConv) => {
-          const newChat: ChatItem = {
-            id: newConv.id,
-            type: "agent",
-            name: newConv.title || (agentNameParam ? decodeURIComponent(agentNameParam) : "AI Agent"),
-            avatar: agentAvatarParam ? decodeURIComponent(agentAvatarParam) : "🤖",
-            lastMessage: newConv.last_message?.content || "Ready to assist you with your tasks!",
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            status: "online",
-            isPinned: false,
-          };
-          setChatItems((prev) => [newChat, ...prev.filter((c) => c.id !== newConv.id)]);
-          setSelectedChatId(newConv.id);
-        }).catch(() => {
-          const newChatItem: ChatItem = {
-            id: agentIdParam,
-            type: "agent",
-            name: agentNameParam ? decodeURIComponent(agentNameParam) : "AI Agent",
-            avatar: agentAvatarParam ? decodeURIComponent(agentAvatarParam) : "🤖",
-            lastMessage: "Ready to assist you with your tasks!",
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            status: "online",
-            isPinned: false,
-          };
-          setChatItems((prev) => [newChatItem, ...prev]);
-          setSelectedChatId(agentIdParam);
-        });
-      }
-    }
-  }, [agentIdParam, agentNameParam, agentAvatarParam]);
+    const app = searchParams?.get("connected");
+    if (!app) return;
+    showToast(`${app[0].toUpperCase()}${app.slice(1)} is connected. Your agents can use it now.`);
+    window.history.replaceState(null, "", "/chat");
+  }, [searchParams]);
 
   // Load pending automation prompt if redirected from /automations
   useEffect(() => {
@@ -435,24 +235,7 @@ function ChatPageContent() {
     scrollToBottom();
   }, [currentMessages, isTyping]);
 
-  // Video timer simulation
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (isVideoPlaying) {
-      timer = setInterval(() => {
-        setVideoSeconds((prev) => {
-          if (prev >= 52) {
-            setIsVideoPlaying(false);
-            return 0;
-          }
-          return prev + 1;
-        });
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [isVideoPlaying]);
-
-  // Voice recording simulation
+  // How long the microphone has been listening
   useEffect(() => {
     let recTimer: NodeJS.Timeout;
     if (isRecordingVoice) {
@@ -475,7 +258,8 @@ function ChatPageContent() {
   // Send message
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || messageInput).trim();
-    if (!text) return;
+    if (!text || isTyping) return;
+    recognitionRef.current?.stop();
     setMessageInput("");
     setShowEmojiPicker(false);
     setShowPromptTemplates(false);
@@ -505,286 +289,164 @@ function ChatPageContent() {
       )
     );
 
-    // AI typing & live streaming response
+    // Stream the reply
     setIsTyping(true);
+    const chatId = selectedChatId;
+    const chosen = models.find((m) => m.id === modelId);
+    const abort = new AbortController();
+    abortRef.current = abort;
 
-    // Resolve LLM Provider and Model based on selected agentMode
-    let provider: string | undefined = "groq";
-    let model: string = "openai/gpt-oss-120b";
-    if (agentMode === "Groq LLaMA" || agentMode === "Instant") {
-      provider = "groq";
-      model = "openai/gpt-oss-120b";
-    } else if (agentMode === "Gemini 2.5" || agentMode === "Auto" || agentMode === "Deep Think") {
-      provider = "gemini";
-      model = "gemini-2.5-flash";
-    } else if (agentMode === "Claude 3.5") {
-      provider = "anthropic";
-      model = "claude-3-5-sonnet-20241022";
-    } else if (agentMode === "GPT-4o") {
-      provider = "openai";
-      model = "gpt-4o";
-    }
-
-    // Dynamic API key resolution: check if user configured custom key
-    let customApiKey: string | undefined = undefined;
-    if (typeof window !== "undefined") {
-      if (provider === "groq") customApiKey = localStorage.getItem("groq_api_key") || undefined;
-      else if (provider === "gemini") customApiKey = localStorage.getItem("gemini_api_key") || undefined;
-      else if (provider === "openai") customApiKey = localStorage.getItem("openai_api_key") || undefined;
-      else if (provider === "anthropic") customApiKey = localStorage.getItem("anthropic_api_key") || undefined;
-    }
+    let replyId: string | null = null;
+    const patch = (change: (m: Message) => Message) => {
+      const id = replyId; // React applies this later, when replyId may already belong to the next agent
+      setMessagesByChat((prev) => ({ ...prev, [chatId]: (prev[chatId] || []).map((m) => (m.id === id ? change(m) : m)) }));
+    };
+    const startReply = (name?: string, avatar?: string) => {
+      const id = `reply_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      replyId = id;
+      setMessagesByChat((prev) => ({
+        ...prev,
+        [chatId]: [...(prev[chatId] || []), {
+          id, role: "assistant", senderName: name || selectedChat.name, senderAvatar: avatar || selectedChat.avatar,
+          content: "", timestamp: clock(),
+        }],
+      }));
+    };
+    const showFailure = (reason: string) => {
+      if (!replyId) startReply();
+      patch((m) => ({ ...m, content: m.content ? `${m.content}\n\n${reason}` : reason, failed: { retry: text } }));
+    };
 
     try {
-      const response = await fetch(`${API_URL}/api/tasks/chat/stream`, {
-        method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          conversation_id: selectedChatId,
-          agent_id: selectedChat?.type === "agent" ? selectedChatId : undefined,
-          agent_name: selectedChat?.name,
-          message: text,
-          provider,
-          model,
-          api_key: customApiKey,
-        }),
-      });
-
-      if (response.status === 401) handleUnauthorized();
-      if (!response.ok || !response.body) {
-        throw new Error(`Server returned ${response.status}`);
-      }
+      const response = await api.chat({
+        conversation_id: chatId || undefined,
+        agent_name: selectedChat.name,
+        message: text,
+        provider: chosen?.provider,
+        model: chosen?.id,
+        api_key: chosen ? ownKey(chosen.provider) : undefined,
+      }, abort.signal);
+      if (!response.ok || !response.body) throw new Error(await errorText(response));
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8");
-      let activeAgentMsgId: string | null = null;
-      let activeAgentText = "";
       let buffer = "";
-
+      let finished = false;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
-
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (trimmed.startsWith("data:")) {
-            const jsonStr = trimmed.replace(/^data:\s*/, "");
-            try {
-              const data = JSON.parse(jsonStr);
-
-              // 1. Agent starts turn (Multi-agent squad sequential speaking)
-              if (data.type === "agent_start") {
-                const newMsgId = `reply_${data.agent_id || "agent"}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-                activeAgentMsgId = newMsgId;
-                activeAgentText = "";
-
-                setMessagesByChat((prev) => ({
-                  ...prev,
-                  [selectedChatId]: [
-                    ...(prev[selectedChatId] || []),
-                    {
-                      id: newMsgId,
-                      role: "assistant",
-                      senderName: data.agent_name || selectedChat.name,
-                      senderAvatar: data.avatar || "🤖",
-                      content: "",
-                      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                    },
-                  ],
-                }));
-              }
-
-              // 2. Token delta streamed for active agent
-              else if (data.delta || data.type === "delta") {
-                const chunk = data.delta || "";
-                if (!activeAgentMsgId) {
-                  // Fallback: create default assistant message if not yet created
-                  const fallbackId = `reply_${Date.now()}`;
-                  activeAgentMsgId = fallbackId;
-                  activeAgentText = "";
-                  setMessagesByChat((prev) => ({
-                    ...prev,
-                    [selectedChatId]: [
-                      ...(prev[selectedChatId] || []),
-                      {
-                        id: fallbackId,
-                        role: "assistant",
-                        senderName: data.agent_name || selectedChat.name,
-                        senderAvatar: data.avatar || "🤖",
-                        content: "",
-                        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-                      },
-                    ],
-                  }));
-                }
-
-                activeAgentText += chunk;
-                const currentId = activeAgentMsgId;
-                const currentText = activeAgentText;
-
-                setMessagesByChat((prev) => {
-                  const list = prev[selectedChatId] || [];
-                  return {
-                    ...prev,
-                    [selectedChatId]: list.map((m) =>
-                      m.id === currentId ? { ...m, content: currentText } : m
-                    ),
-                  };
-                });
-              }
-
-              // 3. Tool execution started
-              else if (data.type === "tool_start") {
-                let toolLabel = `Executing ${data.tool || "tool"}...`;
-                if (data.tool === "web_search") {
-                  toolLabel = `Searching live web: "${data.args?.query || ""}"`;
-                } else if (data.tool === "image_generate") {
-                  toolLabel = `Generating visual asset: "${data.args?.prompt || ""}"`;
-                } else if (data.tool === "read_url" || data.tool === "scrape_url") {
-                  toolLabel = `Reading live webpage: ${data.args?.url || ""}`;
-                }
-                setActiveToolStatus({ tool: data.tool || "system", label: toolLabel });
-              }
-
-              // 4. Tool execution finished
-              else if (data.type === "tool_done") {
-                setActiveToolStatus(null);
-              }
-
-              // 5. Artifact produced (e.g. Pollinations image)
-              else if (data.type === "artifact" && data.artifact) {
-                const art = data.artifact;
-                const currentId = activeAgentMsgId;
-                if (currentId) {
-                  setMessagesByChat((prev) => {
-                    const list = prev[selectedChatId] || [];
-                    return {
-                      ...prev,
-                      [selectedChatId]: list.map((m) =>
-                        m.id === currentId
-                          ? { ...m, artifacts: [...(m.artifacts || []), art] }
-                          : m
-                      ),
-                    };
-                  });
-                }
-              }
-
-              // 6. Agent finished turn
-              else if (data.type === "agent_done") {
-                activeAgentMsgId = null;
-                activeAgentText = "";
-                setActiveToolStatus(null);
-              }
-
-              // 7. Entire turn complete
-              else if (data.done) {
-                setActiveToolStatus(null);
-                setIsTyping(false);
-              }
-            } catch {
-              // Ignore malformed json chunks
-            }
-          }
+          if (!line.startsWith("data:")) continue;
+          const data = JSON.parse(line.slice(5));
+          if (data.type === "agent_start") startReply(data.agent_name, data.avatar);
+          else if (data.type === "delta") {
+            if (!replyId) startReply(data.agent_name, data.avatar);
+            patch((m) => ({ ...m, content: m.content + data.delta }));
+          } else if (data.type === "tool_start") {
+            const labels: Record<string, string> = {
+              web_search: `Searching the web: "${data.args?.query || ""}"`,
+              image_generate: `Making an image: "${data.args?.prompt || ""}"`,
+              read_url: `Reading ${data.args?.url || "a page"}`,
+              send_email: "Preparing an email for your approval",
+              post_slack: "Preparing a Slack message for your approval",
+              notion_write: "Preparing a Notion page for your approval",
+              github_create_issue: "Preparing a GitHub issue for your approval",
+              github_list_issues: "Reading GitHub issues",
+            };
+            setActiveToolStatus({ tool: data.tool, label: labels[data.tool] || `Using ${data.tool}` });
+          } else if (data.type === "tool_done") setActiveToolStatus(null);
+          else if (data.type === "artifact") patch((m) => ({ ...m, artifacts: [...(m.artifacts || []), data.artifact] }));
+          else if (data.type === "error") showFailure(data.message);
+          else if (data.type === "agent_done") replyId = null;
+          else if (data.done) finished = true;
         }
       }
+      if (!finished) showFailure("The connection was lost before the answer was complete.");
+    } catch (err) {
+      if (!abort.signal.aborted) {
+        const offline = err instanceof TypeError;
+        showFailure(offline ? "Could not reach the server. Check your internet connection and try again." : (err as Error).message);
+      }
+    } finally {
+      abortRef.current = null;
       setActiveToolStatus(null);
       setIsTyping(false);
-    } catch (err) {
-      console.warn("Live stream fallback initiated:", err);
-
-      // Resilient fallback if stream is unavailable or backend is offline
-      setTimeout(() => {
-        let responseContent = `I have received your request for: "${text}".\n\nAll background autonomous agents have been dispatched with ${agentMode} execution.`;
-
-        if (text.toLowerCase().includes("presenter") || text.toLowerCase().includes("frame") || text.toLowerCase().includes("day 12")) {
-          responseContent = `🎬 **Day 12 Presenter Frames Ready!**\n\n- Generated 12 slide frames focusing on \`*args\` and \`**kwargs\` in Python.\n- Synchronized Urdu speech audio track with 1080p slide overlays.\n- Click **Open Studio** to preview the raw ffmpeg timeline.`;
-        } else if (text.toLowerCase().includes("teaser") || text.toLowerCase().includes("reel") || text.toLowerCase().includes("15-second")) {
-          responseContent = `📱 **15-Second Reels Hook Exported!**\n\n- Aspect ratio formatted to 9:16 vertical video.\n- Auto-subtitles generated with high-contrast text animation.\n- Ready to publish directly to Instagram Reels, TikTok, and YouTube Shorts.`;
-        } else if (text.toLowerCase().includes("music") || text.toLowerCase().includes("lo-fi") || text.toLowerCase().includes("upbeat")) {
-          responseContent = `🎵 **Background Track Updated!**\n\n- Replaced default acoustic theme with upbeat 120bpm lo-fi chill-hop.\n- Audio ducking applied at -18dB when presenter voiceover is speaking.`;
-        }
-
-        const fallbackMsg: Message = {
-          id: `fallback_${Date.now()}`,
-          role: "assistant",
-          senderName: selectedChat.name,
-          senderAvatar: selectedChat.avatar || "🤖",
-          content: responseContent,
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        };
-
-        setMessagesByChat((prev) => ({
-          ...prev,
-          [selectedChatId]: [...(prev[selectedChatId] || []), fallbackMsg],
-        }));
-        setIsTyping(false);
-      }, 700);
     }
   };
 
-  const handleSuggestionClick = (promptText: string) => {
-    setMessageInput(promptText);
-    textareaRef.current?.focus();
-  };
-
+  // Action hub: put a starting point in the message box
   const handleActionSelect = (actionId: string) => {
-    switch (actionId) {
-      case "table_template":
-        setMessageInput("| Feature / Metric | Status | Priority |\n| :--- | :--- | :--- |\n| Memory Graph 2D | Active | P0 |\n| Groq AI Reasoning | Connected | P0 |\n| Skill Library | Enabled | P1 |");
-        break;
-      case "diagram_template":
-        setMessageInput("```mermaid\ngraph TD;\n  A[User Intent] --> B[Social Perception / Memory];\n  B --> C{Agent Reasoner - Groq 120B};\n  C -->|Execution| D[Live Tools & Skills];\n  C -->|Multi-agent| E[Squad Handoff];\n  D --> F[Persistent Result];\n  E --> F;\n```");
-        break;
-      case "web_search":
-        setMessageInput("@web_search Search the latest documentation and metrics for: ");
-        break;
-      case "calculator":
-        setMessageInput("@calculator Calculate: ");
-        break;
-      case "translator":
-        setMessageInput("@translate Translate the following text into fluent professional Urdu: ");
-        break;
-      case "screenshot":
-        setMessageInput("@screenshot Capture current viewport and analyze visual hierarchy");
-        break;
-      case "upload_file":
-      case "upload_image":
-        fileInputRef.current?.click();
-        return;
-      case "code_template":
-        setMessageInput("```python\ndef solve_problem(input_data):\n    # Autonomous execution routine\n    return result\n```");
-        break;
-      case "markdown_template":
-        setMessageInput("# Project Brief\n\n## Objectives\n- Goal 1\n- Goal 2\n\n## Architecture & Implementation\nDetailed technical analysis...");
-        break;
-      case "record_audio":
-        handleToggleVoice();
-        return;
-      default:
-        setMessageInput(`/${actionId} `);
+    const starters: Record<string, string> = {
+      table_template: "| Feature | Status | Priority |\n| :--- | :--- | :--- |\n|  |  |  |",
+      diagram_template: "Draw a mermaid diagram of: ",
+      web_search: "Search the web for: ",
+      calculator: "Calculate: ",
+      translator: "Translate this into Urdu: ",
+      code_template: "```\n\n```",
+      markdown_template: "# Title\n\n## Goals\n- \n\n## Plan\n",
+    };
+    if (actionId === "upload_file") return fileInputRef.current?.click();
+    if (actionId === "record_audio") return handleToggleVoice();
+    if (starters[actionId]) {
+      setMessageInput(starters[actionId]);
+      textareaRef.current?.focus();
     }
-    textareaRef.current?.focus();
   };
 
-  // Voice recording toggle
+  // Voice typing with the browser's own speech recognition
   const handleToggleVoice = () => {
     if (isRecordingVoice) {
-      setIsRecordingVoice(false);
-      const simulatedTranscripts = [
-        "Day 12 ke presenter frames banao aur slide transition add karo",
-        "Generate a 15-second teaser reel for social media hooks",
-        "Background audio track change karke upbeat lo-fi track daalo",
-      ];
-      const randomTranscript = simulatedTranscripts[Math.floor(Math.random() * simulatedTranscripts.length)];
-      setMessageInput(randomTranscript);
-      showToast("Voice transcribed successfully");
-    } else {
-      setIsRecordingVoice(true);
-      showToast("Recording voice... Speak now (Click mic again to stop)");
+      recognitionRef.current?.stop();
+      return;
+    }
+    const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!Recognition) {
+      showToast("Voice typing is not supported in this browser. Try Chrome or Edge.");
+      return;
+    }
+    const rec = new Recognition();
+    const before = messageInput ? `${messageInput} ` : "";
+    rec.lang = navigator.language || "en-US";
+    rec.interimResults = true;
+    rec.continuous = true;
+    rec.onresult = (e: any) => setMessageInput(before + Array.from(e.results).map((r: any) => r[0].transcript).join(""));
+    rec.onerror = (e: any) => {
+      if (e.error !== "aborted" && e.error !== "no-speech") {
+        showToast(e.error === "not-allowed" ? "Allow the microphone in your browser to use voice typing." : "Voice typing stopped. Please try again.");
+      }
+    };
+    rec.onend = () => setIsRecordingVoice(false);
+    recognitionRef.current = rec;
+    rec.start();
+    setIsRecordingVoice(true);
+  };
+
+  // Text files are read here and added to the message
+  const handleFile = async (file: File) => {
+    if (!TEXT_FILE.test(file.name) && !file.type.startsWith("text/")) {
+      showToast("Only text files can be attached for now (txt, md, csv, json, code).");
+      return;
+    }
+    const content = await file.text();
+    const cutOff = content.length > MAX_FILE_CHARS;
+    setMessageInput((prev) => `${prev ? `${prev}\n\n` : ""}File: ${file.name}\n\`\`\`\n${content.slice(0, MAX_FILE_CHARS)}\n\`\`\``);
+    showToast(cutOff ? `Added the first ${MAX_FILE_CHARS.toLocaleString()} characters of ${file.name}` : `Added ${file.name}`);
+    textareaRef.current?.focus();
+  };
+
+  const improvePrompt = async () => {
+    const draft = messageInput.trim();
+    if (!draft) {
+      showToast("Write a message first, then I can improve it.");
+      return;
+    }
+    try {
+      setMessageInput((await api.improvePrompt(draft)).enhanced_prompt);
+    } catch (e: any) {
+      showToast(e.message);
     }
   };
 
@@ -801,10 +463,12 @@ function ChatPageContent() {
   return (
     <div className="flex h-screen bg-white overflow-hidden font-sans select-none">
       {/* 1. Far-Left Navigation Rail (Red Box 1) */}
-      <NavigationRail />
+      <div className={phoneView === "chat" ? "hidden md:block" : ""}>
+        <NavigationRail />
+      </div>
 
       {/* 2. Middle Sidebar (Chats & Contacts) */}
-      <div className="w-[285px] bg-white border-r border-slate-200/90 flex flex-col flex-shrink-0 z-20">
+      <div className={`${phoneView === "chat" ? "hidden md:flex" : "flex"} flex-1 min-w-0 md:flex-none md:w-[285px] bg-white border-r border-slate-200/90 flex-col z-20`}>
         {/* Search Bar + Green Plus Button */}
         <div className="h-16 px-3.5 flex items-center justify-between gap-2 border-b border-slate-100">
           <div className="flex-1 relative flex items-center">
@@ -828,7 +492,7 @@ function ChatPageContent() {
           <button
             onClick={() => setShowGroupCreation(true)}
             className="w-8 h-8 rounded-full bg-[#00D35A] hover:bg-[#00be51] text-white flex items-center justify-center shadow-xs flex-shrink-0 transition active:scale-95"
-            title="Create New Chat / Group"
+            title="New group"
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
@@ -846,7 +510,7 @@ function ChatPageContent() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
             </svg>
             <span>
-              {filterType === "all" ? "Chats · 35" : filterType === "agents" ? "AI Agents · 22" : "Peers · 13"}
+              {filterType === "all" ? `Chats · ${chatItems.length}` : filterType === "agents" ? `Agents · ${chatItems.filter((c) => !c.is_group).length}` : `Groups · ${chatItems.filter((c) => c.is_group).length}`}
             </span>
             <svg className="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
@@ -862,7 +526,7 @@ function ChatPageContent() {
                 }}
                 className={`w-full text-left px-3 py-1.5 ${filterType === "all" ? "text-[#00D35A] font-bold bg-emerald-50" : "text-slate-700 hover:bg-slate-50"}`}
               >
-                All Chats (35)
+                All chats
               </button>
               <button
                 onClick={() => {
@@ -871,7 +535,7 @@ function ChatPageContent() {
                 }}
                 className={`w-full text-left px-3 py-1.5 ${filterType === "agents" ? "text-[#00D35A] font-bold bg-emerald-50" : "text-slate-700 hover:bg-slate-50"}`}
               >
-                🤖 Autonomous Agents (22)
+                Agents
               </button>
               <button
                 onClick={() => {
@@ -880,7 +544,7 @@ function ChatPageContent() {
                 }}
                 className={`w-full text-left px-3 py-1.5 ${filterType === "peers" ? "text-[#00D35A] font-bold bg-emerald-50" : "text-slate-700 hover:bg-slate-50"}`}
               >
-                👤 Contacts & Peers (13)
+                Groups
               </button>
             </div>
           )}
@@ -893,7 +557,10 @@ function ChatPageContent() {
             return (
               <button
                 key={chat.id}
-                onClick={() => setSelectedChatId(chat.id)}
+                onClick={() => {
+                  setSelectedChatId(chat.id);
+                  setPhoneView("chat");
+                }}
                 className={`w-full px-2.5 py-2.5 flex items-center gap-2.5 text-left transition-all rounded-2xl my-0.5 ${
                   isSelected
                     ? "bg-[#ecfaf0] text-slate-900 shadow-xs"
@@ -902,26 +569,7 @@ function ChatPageContent() {
               >
                 {/* Avatar with Green Dot Badge */}
                 <div className="relative flex-shrink-0">
-                  {chat.avatarImage ? (
-                    <img
-                      src={chat.avatarImage}
-                      alt={chat.name}
-                      className="w-10 h-10 rounded-full object-cover border border-slate-200 shadow-xs"
-                    />
-                  ) : (
-                    <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shadow-xs ${
-                        chat.avatarBg || "bg-white text-slate-700 border border-slate-200/90"
-                      }`}
-                    >
-                      {chat.avatar}
-                    </div>
-                  )}
-
-                  {/* Tiny Green Status Dot Badge on all items matching screenshot */}
-                  <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-[#00D35A] rounded-full border-2 border-white flex items-center justify-center">
-                    <span className="w-1.5 h-1.5 bg-white rounded-full"></span>
-                  </div>
+                  <AgentAvatar avatar={chat.avatar} className="w-10 h-10 text-lg bg-white border border-slate-200/90 shadow-xs" />
                 </div>
 
                 {/* Chat Title & Last Message Snippet */}
@@ -930,42 +578,10 @@ function ChatPageContent() {
                     <span className={`font-bold text-xs truncate ${isSelected ? "text-slate-900" : "text-slate-800"}`}>
                       {chat.name}
                     </span>
-                    <span
-                      className={`text-[11px] font-semibold flex-shrink-0 ${
-                        chat.isTimestampGreen ? "text-[#00D35A]" : "text-slate-400"
-                      }`}
-                    >
-                      {chat.timestamp}
-                    </span>
+                    <span className="text-[11px] flex-shrink-0 text-slate-400">{chat.timestamp}</span>
                   </div>
 
-                  <div className="flex items-center gap-1 mt-0.5 truncate text-[11px]">
-                    {chat.isPlusUser && (
-                      <span className="text-[9px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-1 py-0.2 rounded flex-shrink-0">
-                        ☆ PLUS
-                      </span>
-                    )}
-                    {chat.draftTag && (
-                      <span className="text-[#00D35A] font-semibold flex-shrink-0">
-                        {chat.draftTag}
-                      </span>
-                    )}
-                    {chat.quotedTag && (
-                      <span className="text-[#00D35A] font-semibold flex-shrink-0">
-                        {chat.quotedTag}
-                      </span>
-                    )}
-                    {chat.hasCheckmark && (
-                      <span className="text-[#00D35A] text-[11px] font-bold flex-shrink-0">✓</span>
-                    )}
-                    <p
-                      className={`truncate ${
-                        chat.isMessageGreen ? "text-[#00D35A] font-normal" : "text-slate-500"
-                      }`}
-                    >
-                      {chat.lastMessage}
-                    </p>
-                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500">{chat.lastMessage}</p>
                 </div>
               </button>
             );
@@ -974,7 +590,7 @@ function ChatPageContent() {
       </div>
 
       {/* 3. Main Chat Viewport */}
-      <div className="flex-1 flex flex-col relative overflow-hidden bg-[#eef6ee]">
+      <div className={`${phoneView === "list" ? "hidden md:flex" : "flex"} flex-1 min-w-0 flex-col relative overflow-hidden bg-[#eef6ee]`}>
         {/* WhatsApp Pattern Doodle Wallpaper */}
         <WhatsAppWallpaper />
 
@@ -986,51 +602,34 @@ function ChatPageContent() {
         )}
 
         {/* Top Header */}
-        <div className="h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200/80 px-6 flex items-center justify-between z-10 shadow-xs">
+        <div className="h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200/80 px-4 md:px-6 flex items-center justify-between gap-2 z-10 shadow-xs">
           {/* Left: Avatar + Title */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button type="button" onClick={() => setPhoneView("list")} aria-label="All chats" className="md:hidden -ml-2 w-8 h-8 rounded-full hover:bg-slate-100 text-slate-600">←</button>
             <div className="relative">
-              <div className="w-9 h-9 rounded-full bg-white flex items-center justify-center text-lg border border-slate-200 shadow-xs">
-                {selectedChat.avatarImage ? (
-                  <img src={selectedChat.avatarImage} alt="" className="w-full h-full rounded-full object-cover" />
-                ) : (
-                  <span>{selectedChat.avatar}</span>
-                )}
-              </div>
-              <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-[#00D35A] rounded-full border-2 border-white flex items-center justify-center">
-                <span className="w-1 h-1 bg-white rounded-full"></span>
-              </div>
+              <AgentAvatar avatar={selectedChat.avatar} className="w-9 h-9 text-lg bg-white border border-slate-200 shadow-xs" />
             </div>
 
-            <div className="flex flex-col">
+            <div className="flex flex-col min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="font-bold text-slate-900 text-sm">
-                  {selectedChat.id === "1" ? "ABraz Baloch's Personal AI" : selectedChat.name}
+                <h2 className="font-bold text-slate-900 text-sm truncate">
+                  {selectedChat.name}
                 </h2>
-                {(selectedChat.is_group || selectedChat.name?.toLowerCase().includes("squad") || selectedChat.type === "peer") && (
+                {selectedChat.is_group && (
                   <span className="bg-emerald-50 text-emerald-800 text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1.5 border border-emerald-200">
                     <Users className="w-3 h-3 text-emerald-700" />
-                    <span>Multi-Agent Squad</span>
+                    <span>{members.length || selectedChat.member_agent_ids?.length} agents</span>
                   </span>
                 )}
               </div>
-              <span className="text-[11px] text-slate-400">
-                {(selectedChat.is_group || selectedChat.name?.toLowerCase().includes("squad"))
-                  ? "Multi-agent collaborative room · Sequential turn-taking active"
-                  : "Autonomous AI Agent · Online"}
+              <span className="text-[11px] text-slate-500 truncate max-w-md">
+                {selectedChat.is_group ? members.map((m) => m.name).join(", ") : "AI agent"}
               </span>
             </div>
           </div>
 
           {/* Right Controls: Invite, Search, Options */}
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => showToast("Invite link copied to clipboard")}
-              className="px-3.5 py-1 rounded-full border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-medium transition active:scale-95"
-            >
-              Invite
-            </button>
-
             <button
               onClick={() => setShowSearchDrawer(true)}
               className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 transition"
@@ -1054,33 +653,35 @@ function ChatPageContent() {
         </div>
 
         {/* Chat Messages Stream */}
-        <div ref={chatContainerRef} className="flex-1 overflow-y-auto px-8 py-5 space-y-4 relative z-10">
+        <div ref={chatContainerRef} className="flex-1 overflow-y-auto px-4 md:px-8 py-5 space-y-4 relative z-10">
           {currentMessages.map((msg) => {
             const isUser = msg.role === "user";
 
             if (isUser) {
               return (
                 <div key={msg.id} className="flex justify-end">
-                  <div className="bg-[#D4FCD4] border border-[#b8f0b8] rounded-2xl rounded-tr-xs px-4 py-2.5 max-w-xl text-slate-900 text-xs shadow-xs leading-relaxed">
+                  <div className="bg-[#D4FCD4] border border-[#b8f0b8] rounded-2xl rounded-tr-xs px-4 py-2.5 max-w-xl text-slate-900 text-xs shadow-xs leading-relaxed whitespace-pre-wrap break-words">
                     {msg.content}
                   </div>
                 </div>
               );
             }
 
-            // Normal text message from an agent
-            const imgMatch = msg.content.match(/!\[(.*?)\]\((https?:\/\/[^\s\)]+)\)/);
-            const pollinationsMatch = msg.content.match(/https:\/\/image\.pollinations\.ai\/prompt\/[^\s\)]+/);
-            const imageUrl = imgMatch ? imgMatch[2] : (pollinationsMatch ? pollinationsMatch[0] : (msg.artifacts?.find((a: any) => a?.type === "image")?.url));
-            const imageTitle = imgMatch ? imgMatch[1] : (msg.artifacts?.find((a: any) => a?.type === "image")?.title || "AI Generated Asset");
-            const cleanContent = imgMatch ? msg.content.replace(imgMatch[0], "").trim() : msg.content;
+            // Images come as artifacts; older messages only have a link in the text
+            const actions = (msg.artifacts || []).filter((a: any) => a?.type === "action");
+            const imgMatch = msg.content.match(/!\[(.*?)\]\((https:\/\/image\.pollinations\.ai\/[^\s\)]+)\)/);
+            const images: { url: string; title: string }[] = (msg.artifacts || []).filter((a: any) => a?.type === "image" && a.url?.startsWith("https://"));
+            if (images.length === 0 && imgMatch) images.push({ url: imgMatch[2], title: imgMatch[1] });
+            const cleanContent = images.length ? msg.content.replace(/!\[(.*?)\]\((https:\/\/[^\s\)]+)\)/g, "").trim() : msg.content;
+            if (!cleanContent && !images.length && !actions.length) return null;
 
             return (
               <div key={msg.id} className="flex flex-col items-start space-y-1">
                 <div className="flex items-center gap-1.5 ml-1">
-                  <div className="w-5 h-5 rounded-full bg-slate-100 flex items-center justify-center text-[11px] shadow-xs border border-slate-200">
-                    {msg.senderAvatar || selectedChat.avatar || "🤖"}
-                  </div>
+                  <AgentAvatar
+                    avatar={msg.senderAvatar || agents.find((a) => a.id === msg.senderId)?.avatar || selectedChat.avatar}
+                    className="w-5 h-5 text-[11px] bg-slate-100 border border-slate-200"
+                  />
                   <span className="text-[11px] font-semibold text-slate-700">
                     {msg.senderName || selectedChat.name}
                   </span>
@@ -1089,11 +690,23 @@ function ChatPageContent() {
                   </span>
                 </div>
 
-                <div className="bg-white border border-slate-200/80 rounded-2xl rounded-tl-xs px-4 py-2.5 text-xs text-slate-800 shadow-xs max-w-xl leading-relaxed whitespace-pre-wrap">
-                  {cleanContent && <div>{cleanContent}</div>}
+                <div className={`border rounded-2xl rounded-tl-xs px-4 py-2.5 text-xs shadow-xs max-w-full md:max-w-xl leading-relaxed break-words ${
+                  msg.failed ? "bg-red-50 border-red-200 text-red-800" : "bg-white border-slate-200/80 text-slate-800"
+                }`}>
+                  {cleanContent && (msg.failed ? <p className="whitespace-pre-wrap">{cleanContent}</p> : <Markdown text={cleanContent} />)}
 
-                  {imageUrl && (
-                    <div className="mt-2.5 rounded-xl overflow-hidden border border-slate-200 shadow-sm max-w-md bg-slate-900 group relative">
+                  {msg.failed && (
+                    <button type="button" disabled={isTyping} onClick={() => handleSendMessage(msg.failed!.retry)} className="mt-2 font-semibold underline disabled:opacity-50">
+                      Try again
+                    </button>
+                  )}
+
+                  {actions.map((a: any) => (
+                    <ActionCard key={a.action_id} actionId={a.action_id} tool={a.tool} args={a.args} />
+                  ))}
+
+                  {images.map(({ url: imageUrl, title: imageTitle }) => (
+                    <div key={imageUrl} className="mt-2.5 rounded-xl overflow-hidden border border-slate-200 shadow-sm max-w-md bg-slate-900 group relative">
                       <img
                         src={imageUrl}
                         alt={imageTitle}
@@ -1116,11 +729,17 @@ function ChatPageContent() {
                         </a>
                       </div>
                     </div>
-                  )}
+                  ))}
                 </div>
               </div>
             );
           })}
+
+          {loadError && (
+            <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-3 w-max max-w-xl">
+              {loadError} <button type="button" onClick={() => window.location.reload()} className="font-semibold underline ml-1">Reload</button>
+            </div>
+          )}
 
           {/* Active Tool Status Indicator */}
           {activeToolStatus && (
@@ -1143,7 +762,7 @@ function ChatPageContent() {
           {isTyping && !activeToolStatus && (
             <div className="flex items-center gap-2 text-xs text-slate-500 bg-white/95 px-3.5 py-1.5 rounded-full w-max shadow-xs border border-slate-200 animate-pulse">
               <span className="w-2 h-2 rounded-full bg-[#00D35A] animate-ping"></span>
-              <span>Thinking & reasoning...</span>
+              <span>Thinking...</span>
             </div>
           )}
 
@@ -1151,14 +770,14 @@ function ChatPageContent() {
         </div>
 
         {/* 4. Chat Input Bar (Red Box 2 + Red Box 3) */}
-        <div className="px-6 pb-6 pt-1 z-20">
+        <div className="px-3 pb-3 md:px-6 md:pb-6 pt-1 z-20">
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-3.5 flex flex-col justify-between min-h-[110px] relative">
             {/* Middle: Text Input Area */}
             <div className="flex-1 relative">
               <textarea
                 ref={textareaRef}
                 rows={2}
-                placeholder={isRecordingVoice ? `Recording voice... (${recordingSeconds}s) Speak your command...` : ""}
+                placeholder={isRecordingVoice ? "Listening. Speak now." : "Write a message"}
                 value={messageInput}
                 onChange={(e) => setMessageInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1174,7 +793,7 @@ function ChatPageContent() {
               {isRecordingVoice && (
                 <div className="absolute right-2 top-2 flex items-center gap-1.5 text-xs text-red-500 font-semibold animate-pulse">
                   <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping"></span>
-                  <span>LIVE REC {recordingSeconds}s</span>
+                  <span>Listening {recordingSeconds}s</span>
                 </div>
               )}
             </div>
@@ -1219,148 +838,44 @@ function ChatPageContent() {
               </div>
 
               {/* Red Box 3: Right Controls Group */}
-              <div className="flex items-center gap-2.5 text-slate-400 text-sm">
-                {/* Instant / Auto Dropdown */}
+              <div className="flex items-center gap-1.5 sm:gap-2.5 text-slate-400 text-sm">
+                {/* Model picker */}
                 <div className="relative">
                   <button
                     type="button"
                     onClick={() => setShowModeDropdown(!showModeDropdown)}
-                    className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 hover:text-slate-900 transition px-2 py-1 rounded-md hover:bg-slate-100 border border-slate-200/70"
+                    className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 hover:text-slate-900 transition px-2 py-1 rounded-md hover:bg-slate-100 border border-slate-200/70 max-w-[110px] sm:max-w-[180px]"
                   >
-                    {agentMode === "Groq LLaMA" && <GroqLogo className="w-3.5 h-3.5 flex-shrink-0" />}
-                    {agentMode === "Gemini 2.5" && <GeminiLogo className="w-3.5 h-3.5 flex-shrink-0" />}
-                    {agentMode === "Deep Think" && <BrainCircuit className="w-3.5 h-3.5 text-purple-600 flex-shrink-0" />}
-                    {agentMode === "Auto" && <Cpu className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />}
-                    {agentMode === "Claude 3.5" && <ClaudeLogo className="w-3.5 h-3.5 flex-shrink-0" />}
-                    {agentMode === "GPT-4o" && <OpenAILogo className="w-3.5 h-3.5 text-slate-800 flex-shrink-0" />}
-                    <span>{agentMode}</span>
+                    <ModelLogo provider={models.find((m) => m.id === modelId)?.provider} />
+                    <span className="truncate">{models.find((m) => m.id === modelId)?.name ?? "Auto"}</span>
                     <span className="text-[9px] text-slate-400">⌵</span>
                   </button>
-
                   {showModeDropdown && (
-                    <div className="absolute bottom-full right-0 mb-2 w-56 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-40 text-xs animate-in fade-in divide-y divide-slate-100">
-                      <div className="py-1">
+                    <div className="absolute bottom-full right-0 mb-2 w-72 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-40 text-xs">
+                      {[{ id: "auto", name: "Auto", provider: "", ready: true }, ...models].map((m) => (
                         <button
+                          key={m.id}
+                          type="button"
+                          disabled={!m.ready}
                           onClick={() => {
-                            setAgentMode("Groq LLaMA");
+                            setModelId(m.id);
                             setShowModeDropdown(false);
-                            showToast("Model switched to Groq (LLaMA 3.3 70B - Ultra Fast)");
                           }}
-                          className={`w-full text-left px-3 py-2 flex items-center justify-between transition ${
-                            agentMode === "Groq LLaMA" ? "text-slate-900 font-semibold bg-emerald-50/70" : "text-slate-700 hover:bg-slate-50"
+                          className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 disabled:opacity-60 ${
+                            m.id === modelId ? "bg-emerald-50/70 font-semibold text-slate-900" : "text-slate-700 enabled:hover:bg-slate-50"
                           }`}
                         >
-                          <div className="flex items-center gap-2.5">
-                            <GroqLogo className="w-4 h-4 flex-shrink-0" />
-                            <div className="flex flex-col">
-                              <span className="font-medium text-xs">Groq LLaMA 3.3</span>
-                              <span className="text-[10px] text-slate-400">llama-3.3-70b · Real-time 300 T/s</span>
-                            </div>
-                          </div>
-                          {agentMode === "Groq LLaMA" && <Check className="w-3.5 h-3.5 text-[#00D35A] flex-shrink-0" />}
+                          <span className="flex items-center gap-2 min-w-0">
+                            <ModelLogo provider={m.provider} />
+                            <span className="min-w-0">
+                              <span className="block truncate">{m.name}</span>
+                              {!m.ready && <span className="block text-[10px] text-slate-500">{m.provider === "ollama" ? "Not set up on this server" : "Add your key in Settings"}</span>}
+                              {m.id === "auto" && <span className="block text-[10px] text-slate-500 font-normal">The best model this server has</span>}
+                            </span>
+                          </span>
+                          {m.id === modelId && <Check className="w-3.5 h-3.5 text-[#00D35A] flex-shrink-0" />}
                         </button>
-                        <button
-                          onClick={() => {
-                            setAgentMode("Gemini 2.5");
-                            setShowModeDropdown(false);
-                            showToast("Model switched to Google Gemini 2.5 Flash");
-                          }}
-                          className={`w-full text-left px-3 py-2 flex items-center justify-between transition ${
-                            agentMode === "Gemini 2.5" ? "text-slate-900 font-semibold bg-emerald-50/70" : "text-slate-700 hover:bg-slate-50"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <GeminiLogo className="w-4 h-4 flex-shrink-0" />
-                            <div className="flex flex-col">
-                              <span className="font-medium text-xs">Gemini 2.5 Flash</span>
-                              <span className="text-[10px] text-slate-400">gemini-2.5-flash · Multimodal</span>
-                            </div>
-                          </div>
-                          {agentMode === "Gemini 2.5" && <Check className="w-3.5 h-3.5 text-[#00D35A] flex-shrink-0" />}
-                        </button>
-                      </div>
-
-                      <div className="py-1">
-                        <button
-                          onClick={() => {
-                            setAgentMode("Deep Think");
-                            setShowModeDropdown(false);
-                            showToast("Deep Thinking reasoning mode enabled");
-                          }}
-                          className={`w-full text-left px-3 py-2 flex items-center justify-between transition ${
-                            agentMode === "Deep Think" ? "text-slate-900 font-semibold bg-purple-50/70" : "text-slate-700 hover:bg-slate-50"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <BrainCircuit className="w-4 h-4 text-purple-600 flex-shrink-0" />
-                            <div className="flex flex-col">
-                              <span className="font-medium text-xs">Deep Think Mode</span>
-                              <span className="text-[10px] text-slate-400">Extended step-by-step reasoning trace</span>
-                            </div>
-                          </div>
-                          {agentMode === "Deep Think" && <Check className="w-3.5 h-3.5 text-purple-600 flex-shrink-0" />}
-                        </button>
-                        <button
-                          onClick={() => {
-                            setAgentMode("Auto");
-                            setShowModeDropdown(false);
-                            showToast("Auto Intelligent Router active");
-                          }}
-                          className={`w-full text-left px-3 py-2 flex items-center justify-between transition ${
-                            agentMode === "Auto" ? "text-slate-900 font-semibold bg-blue-50/70" : "text-slate-700 hover:bg-slate-50"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <Cpu className="w-4 h-4 text-blue-600 flex-shrink-0" />
-                            <div className="flex flex-col">
-                              <span className="font-medium text-xs">Auto Router</span>
-                              <span className="text-[10px] text-slate-400">Dynamically picks optimal LLM & tools</span>
-                            </div>
-                          </div>
-                          {agentMode === "Auto" && <Check className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />}
-                        </button>
-                      </div>
-
-                      <div className="py-1">
-                        <button
-                          onClick={() => {
-                            setAgentMode("Claude 3.5");
-                            setShowModeDropdown(false);
-                            showToast("Switched to Claude 3.5 Sonnet");
-                          }}
-                          className={`w-full text-left px-3 py-2 flex items-center justify-between transition ${
-                            agentMode === "Claude 3.5" ? "text-slate-900 font-semibold bg-amber-50/70" : "text-slate-700 hover:bg-slate-50"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <ClaudeLogo className="w-4 h-4 flex-shrink-0" />
-                            <div className="flex flex-col">
-                              <span className="font-medium text-xs">Claude 3.5 Sonnet</span>
-                              <span className="text-[10px] text-slate-400">Anthropic · Nuanced coding & analysis</span>
-                            </div>
-                          </div>
-                          {agentMode === "Claude 3.5" && <Check className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" />}
-                        </button>
-                        <button
-                          onClick={() => {
-                            setAgentMode("GPT-4o");
-                            setShowModeDropdown(false);
-                            showToast("Switched to OpenAI GPT-4o");
-                          }}
-                          className={`w-full text-left px-3 py-2 flex items-center justify-between transition ${
-                            agentMode === "GPT-4o" ? "text-slate-900 font-semibold bg-emerald-50/70" : "text-slate-700 hover:bg-slate-50"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <OpenAILogo className="w-4 h-4 text-slate-800 flex-shrink-0" />
-                            <div className="flex flex-col">
-                              <span className="font-medium text-xs">GPT-4o</span>
-                              <span className="text-[10px] text-slate-400">OpenAI flagship reasoning</span>
-                            </div>
-                          </div>
-                          {agentMode === "GPT-4o" && <Check className="w-3.5 h-3.5 text-[#00D35A] flex-shrink-0" />}
-                        </button>
-                      </div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1368,17 +883,9 @@ function ChatPageContent() {
                 {/* Sparkle / Agent reasoning icon */}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (messageInput.trim()) {
-                      setMessageInput(`[Autonomous Agent Task]: Act as senior developer and video producer. Refine and optimize: "${messageInput.trim()}". Return production-grade code, detailed step-by-step reasoning, and visual asset schema.`);
-                      showToast("Prompt enhanced with AI agent instructions");
-                    } else {
-                      setMessageInput("Analyze our video rendering pipeline, optimize memory allocation for ffmpeg slideshows, and suggest automated YouTube upload tags.");
-                      showToast("Sample agent prompt loaded");
-                    }
-                  }}
+                  onClick={improvePrompt}
                   className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-100 hover:text-slate-700 transition"
-                  title="Enhance Prompt with AI"
+                  title="Improve my message"
                 >
                   <Sparkles className="w-4 h-4 text-slate-500 hover:text-emerald-600 transition" />
                 </button>
@@ -1398,56 +905,31 @@ function ChatPageContent() {
                     <div className="absolute bottom-full right-0 mb-2 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-40 text-xs animate-in fade-in">
                       <div className="px-2.5 py-1.5 font-bold text-slate-800 border-b border-slate-100 mb-1 flex items-center justify-between">
                         <span>Select Prompt Template</span>
-                        <span className="text-[10px] text-slate-400 font-normal">Pre-engineered</span>
+                        
                       </div>
-                      <button
-                        onClick={() => {
-                          setMessageInput("Day 12 ke presenter frames banao (default args, *args, **kwargs) taake kal ka slideshow bhi ready ho jaye");
-                          setShowPromptTemplates(false);
-                        }}
-                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 hover:text-[#00D35A] text-slate-700 transition flex items-center gap-2"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                        <span className="font-medium text-xs">Python Slideshow Generator</span>
-                      </button>
-                      <button
-                        onClick={() => {
-                          setMessageInput("Isi video ka 15-second vertical teaser cut karo Reels hook ke liye aur subtitles auto-generate karo");
-                          setShowPromptTemplates(false);
-                        }}
-                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 hover:text-[#00D35A] text-slate-700 transition flex items-center gap-2"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-purple-600 flex-shrink-0" />
-                        <span className="font-medium text-xs">Instagram Reel / Shorts Teaser</span>
-                      </button>
-                      <button
-                        onClick={() => {
-                          setMessageInput("Pakistani Commercial Contract review karo aur dispute resolution clause draft karo under Arbitration Act 1940");
-                          setShowPromptTemplates(false);
-                        }}
-                        className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 hover:text-[#00D35A] text-slate-700 transition flex items-center gap-2"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
-                        <span className="font-medium text-xs">Commercial Contract Review</span>
-                      </button>
+                      {[
+                        ["Explain a topic simply", "Explain this in simple words, with one everyday example: "],
+                        ["Write a short video script", "Write a 30-second video script with a strong first line, about: "],
+                        ["Summarize a web page", "Read this page and give me the 5 main points: https://"],
+                        ["Reply to a customer", "Write a polite, short reply to this customer message:\n\n"],
+                      ].map(([label, prompt]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => {
+                            setMessageInput(prompt);
+                            setShowPromptTemplates(false);
+                            textareaRef.current?.focus();
+                          }}
+                          className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 text-slate-700 transition flex items-center gap-2"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
+                          <span className="font-medium text-xs">{label}</span>
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
-
-                {/* Sound Wave Bars */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    showToast("Audio waveform preview active");
-                    setIsVideoPlaying(!isVideoPlaying);
-                  }}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-100 hover:text-slate-700 transition"
-                  title="Audio Waveform Playback"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 12v1m4-3v7m4-9v11m4-8v5m4-3v1" />
-                  </svg>
-                </button>
 
                 {/* Scissors */}
                 <button
@@ -1456,7 +938,7 @@ function ChatPageContent() {
                     setMessageInput("");
                     showToast("Prompt cleared ✂️");
                   }}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-100 hover:text-slate-700 transition"
+                  className="w-7 h-7 hidden sm:flex items-center justify-center rounded-lg hover:bg-slate-100 hover:text-slate-700 transition"
                   title="Clear Prompt"
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1473,14 +955,14 @@ function ChatPageContent() {
                     setMessageInput((prev) => (prev ? `**${prev}**` : "```python\n# Code snippet here\n```"));
                     showToast("Markdown format inserted");
                   }}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-slate-100 hover:text-slate-700 font-serif font-bold text-xs transition"
+                  className="w-7 h-7 hidden sm:flex items-center justify-center rounded-lg hover:bg-slate-100 hover:text-slate-700 font-serif font-bold text-xs transition"
                   title="Insert Formatting"
                 >
                   A
                 </button>
 
                 {/* Emoji Face */}
-                <div className="relative">
+                <div className="relative hidden sm:block">
                   <button
                     type="button"
                     onClick={() => setShowEmojiPicker(!showEmojiPicker)}
@@ -1517,7 +999,9 @@ function ChatPageContent() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (messageInput.trim()) {
+                    if (isTyping) {
+                      abortRef.current?.abort();
+                    } else if (messageInput.trim()) {
                       handleSendMessage();
                     } else {
                       handleToggleVoice();
@@ -1526,9 +1010,11 @@ function ChatPageContent() {
                   className={`w-9 h-9 rounded-full bg-[#00D35A] hover:bg-[#00be51] text-white flex items-center justify-center shadow-sm active:scale-95 transition flex-shrink-0 ${
                     isRecordingVoice ? "ring-4 ring-[#00D35A]/30 animate-pulse bg-red-500 hover:bg-red-600" : ""
                   }`}
-                  title={messageInput.trim() ? "Send Message" : isRecordingVoice ? "Stop Recording" : "Voice Input"}
+                  title={isTyping ? "Stop" : messageInput.trim() ? "Send message" : isRecordingVoice ? "Stop listening" : "Voice typing"}
                 >
-                  {messageInput.trim() ? (
+                  {isTyping ? (
+                    <span className="w-3 h-3 rounded-sm bg-white" />
+                  ) : messageInput.trim() ? (
                     <svg className="w-4 h-4 fill-current ml-0.5" viewBox="0 0 24 24">
                       <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
                     </svg>
@@ -1546,7 +1032,7 @@ function ChatPageContent() {
 
 
 
-      {/* Abrazy / Teamily Modals & Drawers */}
+      {/* Modals and drawers */}
       <ChatHeaderFlyout
         isOpen={showChatOptions}
         onClose={() => setShowChatOptions(false)}
@@ -1554,6 +1040,17 @@ function ChatPageContent() {
           setShowChatOptions(false);
           setShowGroupCreation(true);
         }}
+        onDelete={async () => {
+          try {
+            await api.deleteConversation(selectedChat.id);
+            const left = chatItems.filter((c) => c.id !== selectedChat.id);
+            setChatItems(left);
+            setSelectedChatId(left[0]?.id || "");
+          } catch (e: any) {
+            showToast(e.message);
+          }
+        }}
+        members={members}
         agentName={selectedChat.name}
         agentAvatar={selectedChat.avatar}
       />
@@ -1563,29 +1060,32 @@ function ChatPageContent() {
         onClose={() => setShowActionHub(false)}
         onActionSelect={handleActionSelect}
       />
-      <SkillLibraryModal isOpen={showSkillLibrary} onClose={() => setShowSkillLibrary(false)} />
+      <SkillLibraryModal
+        isOpen={showSkillLibrary}
+        onClose={() => setShowSkillLibrary(false)}
+        onTry={(text) => {
+          setMessageInput(text);
+          setShowSkillLibrary(false);
+          textareaRef.current?.focus();
+        }}
+        onConnect={() => {
+          setShowSkillLibrary(false);
+          setShowConnectors(true);
+        }}
+      />
       <ConnectorsModal isOpen={showConnectors} onClose={() => setShowConnectors(false)} />
       <GroupCreationModal
         isOpen={showGroupCreation}
         onClose={() => setShowGroupCreation(false)}
         onGroupCreated={(newConv) => {
-          const newChat: ChatItem = {
-            id: newConv.id,
-            type: "peer",
-            name: newConv.title || "Agent Squad",
-            avatar: newConv.agent_avatar || "👥",
-            lastMessage: newConv.last_message?.content || "Group created",
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            status: "online",
-            is_group: true,
-            member_agent_ids: newConv.member_agent_ids || [],
-          };
+          const newChat = toChatItem(newConv);
           setChatItems((prev) => [newChat, ...prev]);
           setSelectedChatId(newConv.id);
-          showToast(`Group "${newChat.name}" created!`);
+          setPhoneView("chat");
+          showToast(`Group "${newChat.name}" is ready.`);
         }}
       />
-      <SearchMediaDrawer isOpen={showSearchDrawer} onClose={() => setShowSearchDrawer(false)} />
+      <SearchMediaDrawer isOpen={showSearchDrawer} onClose={() => setShowSearchDrawer(false)} messages={currentMessages} />
 
       {/* Hidden file input */}
       <input
@@ -1593,10 +1093,8 @@ function ChatPageContent() {
         ref={fileInputRef}
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (file) {
-            showToast(`Attached: ${file.name}`);
-            setMessageInput(`Analyze attached document: ${file.name}`);
-          }
+          if (file) handleFile(file);
+          e.target.value = "";
         }}
         className="hidden"
       />

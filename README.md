@@ -1,40 +1,38 @@
-# Abrazy AI — Local-First AI Agent Platform
+# Abrazy AI
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/mohdabrarbaloch-arch/Abrazy-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/mohdabrarbaloch-arch/Abrazy-ai/actions/workflows/ci.yml)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com)
-[![Next.js](https://img.shields.io/badge/Frontend-Next.js_14-black.svg)](https://nextjs.org)
+[![Next.js](https://img.shields.io/badge/Frontend-Next.js_15-black.svg)](https://nextjs.org)
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB.svg)](https://www.python.org)
 
-Create AI agents, give them tasks across your tools (web, email, Slack, Notion, images),
-schedule automations with cron, and connect services via OAuth or MCP. Inspired by
-[abrazy.ai](https://abrazy.ai/).
+Chat with specialist AI agents, let several of them work on one problem, connect your apps, and run
+daily work on a schedule. Nothing is sent from your accounts until you press Approve.
 
-> **Local-first by default.** The default LLM provider is **Ollama** — no API key, no cloud.
-> Switch with one env var: `LLM_PROVIDER=ollama | openai | anthropic | groq | gemini`.
+Runs with a local model (Ollama) or a cloud one: `LLM_PROVIDER=ollama | groq | gemini | openai | anthropic`.
 
 ---
 
 ## Features
 
-| Area | What you get |
+| Area | What works today |
 |---|---|
-| **Agents** | Create agents with their own instructions and tools; an orchestrator runs the tool-calling loop |
-| **Built-in tools** | `web_search`, `read_url`, `scrape_url`, `image_generate`, `send_email`, `post_slack`, `notion_write` |
-| **Chat** | Conversations with real-time updates over WebSockets |
-| **Automations** | Cron-scheduled agent runs (APScheduler / Celery) |
-| **Memory graph** | Long-term memory visualised as a graph (`/api/memory`) |
-| **Feed & Studio** | Activity feed and "Abrazy Studio" endpoints |
-| **MCP** | Built-in MCP client + server (`backend/mcp_server.py`) so agents can use external tools |
-| **Auth** | Email/password, Google/GitHub/Microsoft OAuth, magic links (NextAuth on the frontend, JWT on the API) |
-| **Security** | Rate limiting, CORS, security headers, hashed passwords (bcrypt), API keys + webhooks |
-| **Billing** | Optional Stripe integration (`BILLING_ENABLED`) |
+| **Agents** | 35 ready-made agents and 5 teams (`backend/app/agents/catalog.py`), plus your own agents |
+| **Chat** | Streaming answers, group chats where agents answer in turn, history, text file attachments, voice typing (Chrome, Edge) |
+| **Tools** | Web search, reading web pages, images. Agents can use several in one answer |
+| **Apps** | Gmail, Slack, Notion and GitHub. Agents prepare the action; you approve or reject it. Other apps are listed as "Coming soon" |
+| **Automations** | Daily, weekly, every few hours or cron, in the user's time zone. Failures are shown with the reason |
+| **Memory** | Notes from chats, used only when relevant. Users can see, add and delete them |
+| **Login** | Email and password, Google, login links by email, log out on all devices |
+| **For developers** | API keys, signed webhooks, MCP server (`backend/mcp_server.py`) |
+
+Not finished: payments (plans exist, checkout does not), usage limits per plan, group chat with other people.
 
 ## Architecture
 
 ```
 ┌──────────────┐   REST + WebSocket   ┌────────────────────┐
-│  Next.js 14  │ ───────────────────▶ │  FastAPI backend   │
+│  Next.js 15  │ ───────────────────▶ │  FastAPI backend   │
 │  (frontend/) │                      │  (backend/app)     │
 └──────────────┘                      └─────────┬──────────┘
                                                 │
@@ -53,8 +51,9 @@ backend/app/
   core/        config, db, security
   mcp/         MCP client/server
   realtime/    WebSocket hub
-  workers/     scheduler + Celery tasks
-frontend/      Next.js app (chat, dashboard, automations, memory, discover, settings)
+  services/    chat, integrations, approvals, automations, memory
+  workers/     scheduler + background jobs
+frontend/      Next.js app (chat, discover, automations, memory, feed, settings)
 ```
 
 ## Quick start
@@ -85,14 +84,17 @@ Open <http://localhost:3000>.
 
 ### 3. LLM provider
 
-- **Offline (default):** install [Ollama](https://ollama.com), `ollama pull llama3.1`, keep `LLM_PROVIDER=ollama`.
+- **Offline (default):** install [Ollama](https://ollama.com), `ollama pull gemma3:4b`, keep `LLM_PROVIDER=ollama`.
 - **Cloud:** set `LLM_PROVIDER` to `groq`, `gemini`, `openai` or `anthropic` and add the matching `*_API_KEY`.
 
-### 4. Background workers (optional)
+### 4. Background worker (optional)
+
+The API runs automations and background jobs itself. For more traffic, start one or more workers;
+the API notices them and hands the work over (both need the same `REDIS_URL` and `DATABASE_URL`):
 
 ```bash
 cd backend
-celery -A app.workers.celery_app worker --loglevel=info
+celery -A app.workers.tasks worker --loglevel=info
 ```
 
 ## Environment variables
@@ -112,27 +114,36 @@ Copy `.env.example` and fill it in. The important ones:
 ## Running the tests
 
 ```bash
-cd backend
-pytest
+cd backend && pytest          # add DATABASE_URL=postgresql+psycopg://... to test on Postgres
+cd frontend && npm run build  # also checks types
 ```
 
-Tests cover agents, the REST API and security (see `backend/tests/`). They also run on every push via GitHub Actions.
+GitHub Actions runs the tests on SQLite and Postgres, checks that the migrations match the code, checks
+frontend packages for known vulnerabilities, and builds the frontend.
+
+## Changing the database
+
+Edit `app/models.py`, then:
+
+```bash
+cd backend
+alembic revision --autogenerate -m "what changed"   # read the file it makes before committing it
+alembic upgrade head
+```
 
 ## Deployment
 
-- **Backend:** Render blueprint included (`render.yaml`) — also fine for Railway, Fly or any ASGI host.
-- **Frontend:** Vercel (`vercel.json`) — set `NEXT_PUBLIC_API_URL` to the backend URL.
-- **Workers:** run the Celery command above as a separate service.
+1. **Backend (Render):** New, Blueprint, choose this repo. Fill in the secrets from `.env.example`.
+   `alembic upgrade head` runs on every deploy.
+2. **Frontend (Vercel):** import the repo and set **Root Directory** to `frontend`. Add `NEXT_PUBLIC_API_URL`
+   (the backend URL) and, for Google login, `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
+3. Put the Vercel URL into `FRONTEND_URL` and `CORS_ORIGINS` on Render.
 
-**Status:** not deployed yet. Deploy the backend first, then import the repo on Vercel with the env vars
-from `.env.example`.
+Render's free plan sleeps after 15 minutes without visitors. Automations do not run while it sleeps; an overdue
+one runs once when the server wakes. Use a paid instance if schedules matter.
 
-## Roadmap
-
-- [ ] Live demo deployment (Render + Vercel)
-- [ ] Screenshots / demo GIF in this README
-- [ ] Frontend tests
-- [ ] More integrations (Calendar, Drive)
+**Gmail:** create a Google OAuth client with the redirect URL `<BACKEND_URL>/api/integrations/gmail/callback`.
+Google must verify the app before people outside your test-user list can connect.
 
 ## License
 

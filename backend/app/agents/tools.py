@@ -1,14 +1,16 @@
 """Tool registry with real live tools.
 
 Included tools:
-1. web_search: Live DuckDuckGo web search via duckduckgo-search with httpx fallback (Instant Answer + Wikipedia API)
+1. web_search: Live web search via ddgs, with httpx fallback (DuckDuckGo Instant Answer + Wikipedia API)
 2. image_generate: Real image generation via Pollinations.ai with direct markdown and artifact payload
 3. read_url: Live webpage scraper & reader using Jina Reader (r.jina.ai) with fallback direct HTML text extraction
-4. send_email, post_slack, notion_write: Integrations with third-party providers
+4. send_email, post_slack, notion_write, github_*: the user's connected apps. Anything that sends
+   or creates something is proposed first and runs only after the user approves it.
 """
 from __future__ import annotations
 
 import abc
+import asyncio
 import json
 import logging
 import random
@@ -38,6 +40,12 @@ class Tool(abc.ABC):
         }
 
 
+def _search_web(query: str) -> list[dict]:
+    from ddgs import DDGS
+
+    return list(DDGS(timeout=8).text(query, max_results=5) or [])
+
+
 class WebSearchTool(Tool):
     name = "web_search"
     description = (
@@ -59,38 +67,13 @@ class WebSearchTool(Tool):
 
         results: list[dict[str, str]] = []
 
-        # 1. Primary: duckduckgo-search (DDGS) via _text_html or _text_lite
+        # 1. Real web results. The library blocks, so it runs in a thread: one user's search must
+        # not freeze everyone else's requests.
         try:
-            import warnings
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                from duckduckgo_search import DDGS
-                with DDGS() as ddgs:
-                    # Prefer _text_html and _text_lite as they bypass Bing scraping blocks
-                    ddg_list = []
-                    try:
-                        ddg_list = ddgs._text_html(query, max_results=5) or []
-                    except Exception:
-                        pass
-                    if not ddg_list:
-                        try:
-                            ddg_list = ddgs._text_lite(query, max_results=5) or []
-                        except Exception:
-                            pass
-                    if not ddg_list:
-                        try:
-                            ddg_list = list(ddgs.text(query, max_results=5))
-                        except Exception:
-                            pass
-
-                    for item in ddg_list:
-                        results.append({
-                            "title": item.get("title", ""),
-                            "url": item.get("href", ""),
-                            "snippet": item.get("body", ""),
-                        })
+            for item in await asyncio.wait_for(asyncio.to_thread(_search_web, query), timeout=20):
+                results.append({"title": item.get("title", ""), "url": item.get("href", ""), "snippet": item.get("body", "")})
         except Exception as e:
-            logger.warning("duckduckgo_search library call failed, trying HTTP fallback: %s", e)
+            logger.warning("web search failed, trying the encyclopedia sources: %s", e)
 
         # 2. Fallback: DuckDuckGo Instant Answer API
         if not results:
@@ -302,68 +285,153 @@ class ScrapeUrlTool(ReadUrlTool):
     name = "scrape_url"
 
 
-class EmailTool(Tool):
+class OutboundTool(Tool):
+    """A tool that changes something outside Abrazy.
+
+    `run` (what the agent can call) only proposes the action. `execute` does it, and is called
+    from the approval endpoint after the user has pressed Approve.
+    """
+
+    provider: str
+
+    def clean(self, args: dict) -> dict:
+        """Validate and normalise. Raises IntegrationError with a message for the user."""
+        raise NotImplementedError
+
+    def summary(self, args: dict) -> str:
+        raise NotImplementedError
+
+    async def execute(self, user_id: str, args: dict) -> dict:
+        raise NotImplementedError
+
+    async def run(self, args: dict, *, user_id: str = "user", db: Any = None) -> str:
+        from app.services import actions, integrations
+
+        try:
+            if self.name not in await integrations.enabled_tools(user_id):
+                name = integrations.PROVIDERS[self.provider].name
+                raise integrations.IntegrationError(f"{name} is not connected. The user can connect it under Connectors.")
+            cleaned = self.clean(args)
+        except integrations.IntegrationError as e:
+            return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+        action = await actions.propose(user_id, self.name, cleaned, self.summary(cleaned))
+        return json.dumps({
+            "ok": True,
+            "sent": False,
+            "status": "waiting_for_approval",
+            "note": "NOT done yet. Tell the user it is ready and that they must press Approve. Never say it was sent.",
+            "artifact": {"type": "action", "action_id": action.id, "tool": self.name,
+                         "title": action.summary, "args": cleaned},
+        }, ensure_ascii=False)
+
+
+def _object(required: list[str], **props: str) -> dict:
+    return {"type": "object", "properties": {k: {"type": "string", "description": v} for k, v in props.items()},
+            "required": required}
+
+
+class EmailTool(OutboundTool):
     name = "send_email"
-    description = "Send an email via the connected Gmail integration."
-    parameters = {
-        "type": "object",
-        "properties": {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}},
-        "required": ["to", "subject", "body"],
-    }
+    provider = "gmail"
+    description = "Prepare an email from the user's Gmail account. It is sent after the user approves it."
+    parameters = _object(["to", "subject", "body"], to="Recipient email address", subject="Subject line", body="Plain-text body")
 
-    async def run(self, args: dict, *, user_id: str = "user", db: Any = None) -> str:
-        if db is None:
-            return json.dumps({"ok": False, "error": "email not configured"}, ensure_ascii=False)
-        from sqlalchemy import select
-        from app.models import Integration
-        async with db.begin():
-            integ = (await db.execute(select(Integration).where(Integration.user_id == user_id, Integration.provider == "gmail"))).scalars().first()
-        if not integ or integ.status != "active":
-            return json.dumps({"ok": False, "error": "Gmail not connected"}, ensure_ascii=False)
-        return json.dumps({"ok": True, "to": args["to"], "subject": args["subject"],
-                           "note": "Dispatched via Gmail integration."}, ensure_ascii=False)
+    def clean(self, args: dict) -> dict:
+        from app.services.integrations import clean_email
+        return clean_email(args)
+
+    def summary(self, args: dict) -> str:
+        return f"Email to {args['to']}: {args['subject']}"
+
+    async def execute(self, user_id: str, args: dict) -> dict:
+        from app.services.integrations import send_email
+        return await send_email(user_id, args)
 
 
-class SlackTool(Tool):
+class SlackTool(OutboundTool):
     name = "post_slack"
-    description = "Post a message to a Slack channel via the connected Slack integration."
-    parameters = {
-        "type": "object",
-        "properties": {"channel": {"type": "string"}, "text": {"type": "string"}},
-        "required": ["channel", "text"],
-    }
+    provider = "slack"
+    description = "Prepare a Slack message. It is posted after the user approves it."
+    parameters = _object(["channel", "text"], channel="Channel name or ID, e.g. #general", text="Message text")
 
-    async def run(self, args: dict, *, user_id: str = "user", db: Any = None) -> str:
-        if db is None:
-            return json.dumps({"ok": False, "error": "slack not configured"}, ensure_ascii=False)
-        from sqlalchemy import select
-        from app.models import Integration
-        async with db.begin():
-            integ = (await db.execute(select(Integration).where(Integration.user_id == user_id, Integration.provider == "slack"))).scalars().first()
-        if not integ or integ.status != "active":
-            return json.dumps({"ok": False, "error": "Slack not connected"}, ensure_ascii=False)
-        return json.dumps({"ok": True, "channel": args["channel"], "text": args["text"]}, ensure_ascii=False)
+    def clean(self, args: dict) -> dict:
+        from app.services.integrations import clean_slack
+        return clean_slack(args)
+
+    def summary(self, args: dict) -> str:
+        return f"Slack message to {args['channel']}"
+
+    async def execute(self, user_id: str, args: dict) -> dict:
+        from app.services.integrations import post_slack
+        return await post_slack(user_id, args)
 
 
-class NotionTool(Tool):
+class NotionTool(OutboundTool):
     name = "notion_write"
-    description = "Create a page in Notion via the connected Notion integration."
-    parameters = {
-        "type": "object",
-        "properties": {"title": {"type": "string"}, "content": {"type": "string"}},
-        "required": ["title"],
-    }
+    provider = "notion"
+    description = "Prepare a new Notion page. It is created after the user approves it."
+    parameters = _object(["title"], title="Page title", content="Page text; blank lines separate paragraphs")
+
+    def clean(self, args: dict) -> dict:
+        from app.services.integrations import clean_notion
+        return clean_notion(args)
+
+    def summary(self, args: dict) -> str:
+        return f"Notion page: {args['title']}"
+
+    async def execute(self, user_id: str, args: dict) -> dict:
+        from app.services.integrations import notion_write
+        return await notion_write(user_id, args)
+
+
+class GitHubCreateIssueTool(OutboundTool):
+    name = "github_create_issue"
+    provider = "github"
+    description = "Prepare a new GitHub issue. It is created after the user approves it."
+    parameters = _object(["repo", "title"], repo="Repository as owner/name", title="Issue title", body="Issue text (Markdown)")
+
+    def clean(self, args: dict) -> dict:
+        from app.services.integrations import clean_issue
+        return clean_issue(args)
+
+    def summary(self, args: dict) -> str:
+        return f"GitHub issue in {args['repo']}: {args['title']}"
+
+    async def execute(self, user_id: str, args: dict) -> dict:
+        from app.services.integrations import github_create_issue
+        return await github_create_issue(user_id, args)
+
+
+class GitHubListIssuesTool(Tool):
+    name = "github_list_issues"
+    description = "List open issues in one of the user's GitHub repositories."
+    parameters = _object(["repo"], repo="Repository as owner/name")
 
     async def run(self, args: dict, *, user_id: str = "user", db: Any = None) -> str:
-        if db is None:
-            return json.dumps({"ok": False, "error": "notion not configured"}, ensure_ascii=False)
-        from sqlalchemy import select
-        from app.models import Integration
-        async with db.begin():
-            integ = (await db.execute(select(Integration).where(Integration.user_id == user_id, Integration.provider == "notion"))).scalars().first()
-        if not integ or integ.status != "active":
-            return json.dumps({"ok": False, "error": "Notion not connected"}, ensure_ascii=False)
-        return json.dumps({"ok": True, "title": args["title"]}, ensure_ascii=False)
+        from app.services import integrations
+
+        try:
+            if self.name not in await integrations.enabled_tools(user_id):
+                raise integrations.IntegrationError("GitHub is not connected. The user can connect it under Connectors.")
+            return json.dumps({"ok": True, **await integrations.github_list_issues(user_id, args)}, ensure_ascii=False)
+        except integrations.IntegrationError as e:
+            return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+
+
+# What an agent can use when it has no tool list of its own
+DEFAULT_TOOLS = ("web_search", "read_url", "image_generate")
+
+
+async def tools_for(agent_tools: list[str] | None, user_id: str) -> list[str]:
+    """The exact tools one agent run may use: the agent's own list (or the defaults), plus the
+    apps this user has connected and left switched on."""
+    from app.services.integrations import PROVIDERS, enabled_tools
+
+    app_tools = {t for p in PROVIDERS.values() for t in p.tools}
+    base = [t for t in (agent_tools or DEFAULT_TOOLS) if t in _REGISTRY and t not in app_tools]
+    if agent_tools and not base:
+        base = list(DEFAULT_TOOLS)  # older agents list tools that never existed
+    return list(dict.fromkeys(base + sorted(await enabled_tools(user_id))))
 
 
 _REGISTRY: dict[str, Tool] = {}
@@ -382,7 +450,7 @@ def all_tools() -> list[Tool]:
 
 
 def tool_schemas(names: list[str] | None = None) -> list[dict]:
-    tools = all_tools() if not names else [t for t in all_tools() if t.name in names]
+    tools = all_tools() if names is None else [t for t in all_tools() if t.name in names]
     return [t.schema() for t in tools]
 
 
@@ -395,6 +463,8 @@ def _init() -> None:
         EmailTool(),
         SlackTool(),
         NotionTool(),
+        GitHubCreateIssueTool(),
+        GitHubListIssuesTool(),
     ):
         register(t)
 

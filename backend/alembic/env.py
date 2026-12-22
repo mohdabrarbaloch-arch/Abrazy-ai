@@ -24,20 +24,16 @@ from app import models  # noqa: E402, F401  — registers all ORM models on Base
 # ── Alembic config ────────────────────────────────────────────────────────────
 config = context.config
 
-# Override the sqlalchemy.url from alembic.ini with our real DATABASE_URL
-# Neon requires psycopg (not asyncpg) for sync migrations
-_db_url = settings.DATABASE_URL
-# Alembic runs sync migrations — strip async prefix if present
-_db_url = _db_url.replace("postgresql+psycopg://", "postgresql+psycopg://")
-# For Neon, ensure sslmode is set
-if "neon.tech" in _db_url and "sslmode" not in _db_url:
-    _db_url += "?sslmode=require"
+# Use the app's DATABASE_URL. '%' must be doubled: ConfigParser treats it as interpolation,
+# and URL-encoded passwords contain it.
+from app.core.db import db_connect_args  # noqa: E402
 
-config.set_main_option("sqlalchemy.url", _db_url)
+_db_url = settings.DATABASE_URL
+config.set_main_option("sqlalchemy.url", _db_url.replace("%", "%%"))
 
 # Interpret the alembic.ini logging config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Target metadata for autogenerate support
 target_metadata = Base.metadata
@@ -77,6 +73,7 @@ async def run_async_migrations() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=db_connect_args(_db_url),
     )
 
     async with connectable.connect() as connection:

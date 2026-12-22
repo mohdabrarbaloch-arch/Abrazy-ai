@@ -2,6 +2,7 @@
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "../../../lib/api";
+import { pageAfterLogin, saveSession } from "@/lib/session";
 
 function AuthCallbackContent() {
   const router = useRouter();
@@ -16,7 +17,7 @@ function AuthCallbackContent() {
 
       if (errorParam) {
         setError(`Authentication failed: ${errorParam}`);
-        setTimeout(() => router.push("/login"), 3000);
+        setTimeout(() => router.push("/auth/login"), 3000);
         return;
       }
 
@@ -37,9 +38,8 @@ function AuthCallbackContent() {
 
       try {
         const result = await api.oauthExchange(loginCode);
-        localStorage.setItem("token", result.access_token);
-        if (result.refresh_token) localStorage.setItem("refresh_token", result.refresh_token);
-        router.push("/dashboard");
+        saveSession(result);
+        router.push(await pageAfterLogin());
       } catch (e: any) {
         setError(e.message || "Authentication failed");
         setTimeout(() => router.push("/auth/login"), 3000);
