@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_PER_MINUTE: int = 60
     # Trust X-Forwarded-For from the hosting proxy (Render, Fly, Vercel). Only enable behind a proxy.
     TRUST_PROXY_HEADERS: bool = False
+    CLIENT_IP_HEADER: str | None = None  # e.g. "CF-Connecting-IP" on Render/Cloudflare
 
     # --- Email (magic links) ---
     RESEND_API_KEY: str | None = None

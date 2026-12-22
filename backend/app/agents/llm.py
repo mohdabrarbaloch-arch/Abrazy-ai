@@ -407,10 +407,10 @@ class GeminiAdapter(LLMAdapter):
         if tools:
             payload["tools"] = [{"function_declarations": tools}]
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={self.api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
 
         async with httpx.AsyncClient(timeout=120) as c:
-            async with c.stream("POST", url, json=payload, headers={"Content-Type": "application/json"}) as resp:
+            async with c.stream("POST", url, json=payload, headers={"Content-Type": "application/json", "x-goog-api-key": self.api_key}) as resp:
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):

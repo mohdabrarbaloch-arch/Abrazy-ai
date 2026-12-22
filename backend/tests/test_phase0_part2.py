@@ -381,7 +381,12 @@ def test_forwarded_for_only_trusted_when_enabled(monkeypatch):
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False)
     assert client_ip(Req()) == "10.0.0.1"
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", True)
-    assert client_ip(Req()) == "203.0.113.9"
+    monkeypatch.setattr(settings, "CLIENT_IP_HEADER", None)
+    # the left entry is whatever the client sent: never trust it
+    assert client_ip(Req()) == "10.0.0.1"
+    Req.headers = {**Req.headers, "cf-connecting-ip": "198.51.100.7"}
+    monkeypatch.setattr(settings, "CLIENT_IP_HEADER", "CF-Connecting-IP")
+    assert client_ip(Req()) == "198.51.100.7"
 
 
 def test_idle_keys_are_evicted():

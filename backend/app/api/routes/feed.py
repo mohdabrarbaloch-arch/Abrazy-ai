@@ -10,8 +10,9 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_current_user
 from app.core.db import get_session
-from app.models import Automation, Conversation, Message
+from app.models import Automation, Conversation, Message, User
 
 log = logging.getLogger("feed")
 router = APIRouter(prefix="/feed", tags=["feed"])
@@ -101,15 +102,19 @@ DEFAULT_SEEDED_FEED: list[dict[str, Any]] = [
 async def get_feed(
     filter_type: str | None = None,
     session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
 ) -> list[dict[str, Any]]:
-    """Get dynamic activity feed of agent outputs, generated media, and automation logs."""
+    """The caller's own agent outputs, generated media and automation results.
+
+    Security (S22): this used to be public and returned every user's private chats.
+    """
     items: list[dict[str, Any]] = []
 
     # 1. Query recent messages that contain artifacts or images
     msg_stmt = (
         select(Message, Conversation.title.label("conv_title"))
         .join(Conversation, Message.conversation_id == Conversation.id)
-        .where(Message.sender_type == "agent")
+        .where(Message.sender_type == "agent", Conversation.user_id == user.id)
         .order_by(Message.created_at.desc())
         .limit(10)
     )
@@ -156,15 +161,15 @@ async def get_feed(
             "media_url": media_url,
             "timestamp": msg.created_at.strftime("%I:%M %p") if msg.created_at else "Just now",
             "conversation_id": msg.conversation_id,
-            "likes": 12,
-            "comments": 2,
+            "likes": 0,
+            "comments": 0,
             "tags": [item_type.capitalize(), "Autonomous Agent"],
         })
 
     # 2. Query recent automations with last_result
     auto_stmt = (
         select(Automation)
-        .where(Automation.last_run_at.is_not(None))
+        .where(Automation.last_run_at.is_not(None), Automation.user_id == user.id)
         .order_by(Automation.last_run_at.desc())
         .limit(5)
     )
@@ -181,8 +186,8 @@ async def get_feed(
             "media_url": None,
             "timestamp": auto.last_run_at.strftime("%I:%M %p") if auto.last_run_at else "Earlier",
             "conversation_id": None,
-            "likes": 8,
-            "comments": 1,
+            "likes": 0,
+            "comments": 0,
             "tags": ["Automation", auto.category.capitalize()],
         })
 

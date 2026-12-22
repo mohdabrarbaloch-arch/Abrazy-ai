@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -30,12 +31,14 @@ async def get_current_user(
             from app.models import ApiKey
             from app.core.security import verify_api_key
 
-            rows = (await db.execute(select(ApiKey))).scalars().all()
+            # Look up by the stored prefix (S20) instead of hashing against every key in the table.
+            prefix = api_key.removeprefix("ak_")[:8]
+            rows = (await db.execute(select(ApiKey).where(ApiKey.prefix == prefix))).scalars().all()
             for k in rows:
                 if verify_api_key(api_key, k.key_hash):
-                    user = (await db.execute(select(User).where(User.id == k.user_id))).scalar_one_or_none()
-                    if user:
-                        k.last_used_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    user = await db.get(User, k.user_id)
+                    if user and user.is_active:
+                        k.last_used_at = datetime.now(timezone.utc)
                         await db.commit()
                         return user
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
@@ -78,9 +81,16 @@ log = logging.getLogger("ratelimit")
 def client_ip(request) -> str:
     headers = getattr(request, "headers", None) or {}
     if settings.TRUST_PROXY_HEADERS:
-        fwd = headers.get("x-forwarded-for", "")
+        # A header the edge always overwrites (Render sits behind Cloudflare: CF-Connecting-IP).
+        if settings.CLIENT_IP_HEADER:
+            ip = headers.get(settings.CLIENT_IP_HEADER.lower(), "").strip()
+            if ip:
+                return ip
+        # Proxies append to X-Forwarded-For, so everything left of the last entry can be forged
+        # by the client. Only the last entry was written by our own proxy.
+        fwd = [x.strip() for x in headers.get("x-forwarded-for", "").split(",") if x.strip()]
         if fwd:
-            return fwd.split(",")[0].strip()
+            return fwd[-1]
     client = getattr(request, "client", None)
     return client.host if client else "anon"
 
