@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import NavigationRail from "@/components/NavigationRail";
 import { API_URL } from "@/lib/config";
+import { authHeaders } from "@/lib/api";
 import { Shield, Coins, Video, Zap, Bot, Search, Plus, Sparkles, Check, Trash2, ArrowRight, Award, Compass } from "lucide-react";
 
 const AVATAR_PRESETS = [
@@ -345,7 +346,7 @@ function DiscoverPageContent() {
   useEffect(() => {
     const fetchCustomAgents = async () => {
       try {
-        const res = await fetch(`${API_URL}/api/agents?is_official=false`);
+        const res = await fetch(`${API_URL}/api/agents?is_official=false`, { headers: authHeaders() });
         if (res.ok) {
           const dbAgents = await res.json();
           if (Array.isArray(dbAgents)) {
@@ -404,6 +405,7 @@ function DiscoverPageContent() {
     try {
       await fetch(`${API_URL}/api/agents/${agentId}`, {
         method: "DELETE",
+        headers: authHeaders(),
       });
     } catch (err) {
       console.warn("Could not delete from backend:", err);
@@ -483,7 +485,7 @@ function DiscoverPageContent() {
     try {
       const res = await fetch(`${API_URL}/api/agents`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           name: newAgentName.trim(),
           category: newAgentCategory,

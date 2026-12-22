@@ -8,5 +8,11 @@ BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND))
 
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
-os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+# A file database (not :memory:) so every connection in a test run sees the same tables.
+import tempfile
+
+_TEST_DB = Path(tempfile.mkdtemp(prefix="abrazy-test-")) / "test.db"
+os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_TEST_DB}")
+os.environ.setdefault("RATE_LIMIT_PER_MINUTE", "100000")
+os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("LLM_PROVIDER", "ollama")

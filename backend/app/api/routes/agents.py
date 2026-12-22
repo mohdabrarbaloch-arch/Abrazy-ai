@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.access import agent_visible_to, get_owned, get_visible_agent
 from app.api.deps import get_current_user, get_optional_user
 from app.core.db import get_db
 from app.models import Agent, AgentTeam, User
@@ -23,13 +24,15 @@ async def list_agents(
     is_official: bool | None = None,
 ):
     """List agents with optional filters for marketplace or custom created"""
-    query = select(Agent)
-    if is_official is not None:
-        query = query.where(Agent.is_official == is_official)
-    elif user:
-        query = query.where(or_(Agent.owner_id == user.id, Agent.is_official == False))
-    else:
-        query = query.where(Agent.is_official == False)
+    # Only agents this caller may see: official, public, or their own.
+    query = select(Agent).where(agent_visible_to(user))
+    if is_official is True:
+        query = query.where(Agent.is_official.is_(True))
+    elif is_official is False:
+        # "Custom agents" = the caller's own non-official agents (none for anonymous visitors).
+        if user is None:
+            return []
+        query = query.where(Agent.is_official.is_(False), Agent.owner_id == user.id)
     
     # Apply filters
     if category:
@@ -80,14 +83,10 @@ async def list_marketplace_agents(
 @router.post("", response_model=AgentOut, status_code=status.HTTP_201_CREATED)
 async def create_agent(
     body: AgentCreate,
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    if not user:
-        user = (await db.execute(select(User).limit(1))).scalar_one_or_none()
-    
-    owner_id = user.id if user else "system_guest"
-    agent = Agent(owner_id=owner_id, **body.model_dump())
+    agent = Agent(owner_id=user.id, **body.model_dump())
     db.add(agent)
     await db.commit()
     await db.refresh(agent)
@@ -96,17 +95,12 @@ async def create_agent(
 
 @router.get("/{agent_id}", response_model=AgentOut)
 async def get_agent(agent_id: str, user: User | None = Depends(get_optional_user), db: AsyncSession = Depends(get_db)):
-    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
-    if not agent:
-        raise HTTPException(status_code=404, detail="Agent not found")
-    return agent
+    return await get_visible_agent(db, agent_id, user)
 
 
 @router.patch("/{agent_id}", response_model=AgentOut)
-async def update_agent(agent_id: str, body: AgentUpdate, user: User | None = Depends(get_optional_user), db: AsyncSession = Depends(get_db)):
-    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
-    if not agent:
-        raise HTTPException(status_code=404, detail="Agent not found")
+async def update_agent(agent_id: str, body: AgentUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    agent = await get_owned(db, Agent, agent_id, Agent.owner_id, user, "Agent")
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(agent, k, v)
     await db.commit()
@@ -115,10 +109,8 @@ async def update_agent(agent_id: str, body: AgentUpdate, user: User | None = Dep
 
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_agent(agent_id: str, user: User | None = Depends(get_optional_user), db: AsyncSession = Depends(get_db)):
-    agent = (await db.execute(select(Agent).where(Agent.id == agent_id))).scalar_one_or_none()
-    if not agent:
-        raise HTTPException(status_code=404, detail="Agent not found")
+async def delete_agent(agent_id: str, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    agent = await get_owned(db, Agent, agent_id, Agent.owner_id, user, "Agent")
     await db.delete(agent)
     await db.commit()
 

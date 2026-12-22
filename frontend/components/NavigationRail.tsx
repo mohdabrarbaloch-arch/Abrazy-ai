@@ -1,5 +1,6 @@
 "use client";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { api } from "@/lib/api";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -7,6 +8,20 @@ export default function NavigationRail() {
   const pathname = usePathname();
   const router = useRouter();
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [me, setMe] = useState<{ email: string; full_name?: string | null } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !localStorage.getItem("token")) return;
+    api.me().then((u) => setMe(u as { email: string; full_name?: string | null })).catch(() => setMe(null));
+  }, []);
+
+  const displayName = me?.full_name || me?.email?.split("@")[0] || "Guest";
+  const initials = displayName
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
   const [showPlusModal, setShowPlusModal] = useState(false);
 
   return (
@@ -197,18 +212,15 @@ export default function NavigationRail() {
                 }}
               />
               <div className="w-full h-full bg-slate-800 flex items-center justify-center text-white text-[10px] font-bold">
-                AB
+                {initials}
               </div>
             </button>
 
             {showUserMenu && (
               <div className="absolute bottom-2 left-14 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 z-50 text-xs animate-in fade-in zoom-in-95 duration-150">
                 <div className="p-3 border-b border-slate-100">
-                  <p className="font-bold text-slate-900 text-sm">ABraz Baloch</p>
-                  <p className="text-slate-500">mohdabrarbaloch@gmail.com</p>
-                  <span className="inline-block mt-1.5 px-2 py-0.5 bg-purple-50 text-purple-600 border border-purple-200 rounded-md font-bold text-[10px]">
-                    ☆ PLUS MEMBER
-                  </span>
+                  <p className="font-bold text-slate-900 text-sm">{displayName}</p>
+                  <p className="text-slate-500">{me?.email || "Not signed in"}</p>
                 </div>
                 <button
                   onClick={() => router.push("/settings")}

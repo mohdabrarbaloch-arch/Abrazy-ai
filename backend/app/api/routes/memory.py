@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_db, get_optional_user
+from app.api.deps import get_current_user, get_db
 from app.models import MemoryLink, MemoryNode, User
 
 router = APIRouter()
@@ -55,43 +55,21 @@ DEMO_LINKS = [
 ]
 
 
-async def _get_or_create_effective_user(db: AsyncSession, user: User | None) -> User:
-    """Ensure we have an active user ID for memory storage; fallback to default system user."""
-    if user:
-        return user
-
-    result = await db.execute(select(User).limit(1))
-    existing = result.scalar_one_or_none()
-    if existing:
-        return existing
-
-    new_user = User(
-        id=str(uuid.uuid4()),
-        email="system@abrazy.ai",
-        full_name="Abrazy AI Default User",
-        is_active=True,
-    )
-    db.add(new_user)
-    await db.commit()
-    await db.refresh(new_user)
-    return new_user
-
-
 @router.get("/graph")
 async def get_memory_graph(
     db: AsyncSession = Depends(get_db),
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """
     Get force-directed knowledge graph for memory overview.
     Compatible with react-force-graph-2d. Optional auth with auto-seeding.
     """
-    effective_user = await _get_or_create_effective_user(db, user)
+    effective_user = user
 
     # Fetch user's memory nodes with link relationships
     result = await db.execute(
         select(MemoryNode)
-        .where(or_(MemoryNode.user_id == effective_user.id, MemoryNode.user_id.isnot(None)))
+        .where(MemoryNode.user_id == effective_user.id)
         .options(selectinload(MemoryNode.outgoing_links), selectinload(MemoryNode.incoming_links))
         .order_by(MemoryNode.created_at.desc())
     )
@@ -139,7 +117,7 @@ async def get_memory_graph(
     node_ids = [n.id for n in nodes]
     links_result = await db.execute(
         select(MemoryLink).where(
-            (MemoryLink.source_id.in_(node_ids)) | (MemoryLink.target_id.in_(node_ids))
+            MemoryLink.source_id.in_(node_ids), MemoryLink.target_id.in_(node_ids)
         )
     )
     links = links_result.scalars().all()
@@ -183,14 +161,15 @@ async def get_memory_graph(
 @router.get("/topics")
 async def get_memory_topics(
     db: AsyncSession = Depends(get_db),
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Get topic categories with counts and connection metrics for filter pills and sidebar."""
-    effective_user = await _get_or_create_effective_user(db, user)
+    effective_user = user
 
     # Count nodes by category
     result = await db.execute(
         select(MemoryNode.category, func.count(MemoryNode.id).label("count"))
+        .where(MemoryNode.user_id == effective_user.id)
         .group_by(MemoryNode.category)
         .order_by(func.count(MemoryNode.id).desc())
     )
@@ -199,7 +178,7 @@ async def get_memory_topics(
     topics = []
     for category, node_count in categories:
         node_ids_result = await db.execute(
-            select(MemoryNode.id).where(MemoryNode.category == category)
+            select(MemoryNode.id).where(MemoryNode.category == category, MemoryNode.user_id == effective_user.id)
         )
         node_ids = [row[0] for row in node_ids_result.all()]
 
@@ -230,7 +209,7 @@ async def get_memory_topics(
 @router.get("/stats")
 async def get_memory_stats(
     db: AsyncSession = Depends(get_db),
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Get high-level statistics for memory overview bar."""
     graph = await get_memory_graph(db=db, user=user)
@@ -241,10 +220,10 @@ async def get_memory_stats(
 async def create_memory_node(
     body: dict,
     db: AsyncSession = Depends(get_db),
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Create a new memory node."""
-    effective_user = await _get_or_create_effective_user(db, user)
+    effective_user = user
     title = body.get("title", "Untitled Memory")
     category = body.get("category", "General")
     color = body.get("color", "#3B82F6")
@@ -278,7 +257,7 @@ async def create_memory_node(
 async def create_memory_link(
     body: dict,
     db: AsyncSession = Depends(get_db),
-    user: User | None = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Create a new memory link between nodes."""
     source_id = body.get("source_id")
@@ -288,6 +267,16 @@ async def create_memory_link(
 
     if not source_id or not target_id:
         raise HTTPException(status_code=400, detail="source_id and target_id are required")
+
+    owned = (
+        await db.execute(
+            select(func.count(MemoryNode.id)).where(
+                MemoryNode.id.in_([source_id, target_id]), MemoryNode.user_id == user.id
+            )
+        )
+    ).scalar() or 0
+    if owned < len({source_id, target_id}):
+        raise HTTPException(status_code=404, detail="Memory node not found")
 
     link = MemoryLink(
         source_id=source_id,

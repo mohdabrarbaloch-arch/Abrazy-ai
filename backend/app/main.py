@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.deps import rate_limiter
 from app.api.routes import abrazy_studio, agents, auth, automations, billing, conversations, feed, integrations, keys_webhooks, mcp, memory, tasks
-from app.core.config import settings
+from app.core.config import check_security_settings, is_local_env, settings
 from app.core.db import init_db
 from app.realtime.ws import router as ws_router
 
@@ -28,6 +28,12 @@ async def lifespan(app: FastAPI):
     """Application lifespan: startup and shutdown hooks."""
     # Startup
     log.info("🚀 Starting Abrazy.ai API with MCP Support...")
+    problems = check_security_settings(settings)
+    if problems:
+        if not is_local_env(settings):
+            # Audit S16: never run a real deployment with a guessable signing key.
+            raise RuntimeError("Unsafe configuration: " + "; ".join(problems))
+        log.warning("Unsafe configuration (allowed only in local development): %s", "; ".join(problems))
     await init_db()
     log.info("✅ Database initialized")
     
@@ -58,15 +64,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
 
-# --- CORS ---
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # --- Security headers (helmet-like) ---
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
@@ -82,9 +79,26 @@ async def security_headers(request: Request, call_next):
 
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
-    if request.url.path.startswith("/api"):
-        await rate_limiter(request)
+    # Return 429 directly: an HTTPException raised inside middleware becomes a 500 (audit F2).
+    if request.url.path.startswith("/api") and request.method != "OPTIONS":
+        retry_after = await rate_limiter.hit(request)
+        if retry_after is not None:
+            return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"},
+                                headers={"Retry-After": str(retry_after)})
     return await call_next(request)
+
+
+# --- CORS (added last so it wraps everything, including 429 responses) ---
+_origins = settings.CORS_ORIGINS
+if isinstance(_origins, str):  # "a,b" from an env var must not become a substring check (audit F21)
+    _origins = [o.strip() for o in _origins.split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/api/health", tags=["meta"])

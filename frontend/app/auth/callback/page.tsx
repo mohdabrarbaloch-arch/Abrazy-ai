@@ -10,9 +10,8 @@ function AuthCallbackContent() {
 
   useEffect(() => {
     const handleCallback = async () => {
-      const code = searchParams.get("code");
+      const loginCode = searchParams.get("login_code");
       const state = searchParams.get("state");
-      const provider = searchParams.get("provider") || "google";
       const errorParam = searchParams.get("error");
 
       if (errorParam) {
@@ -21,23 +20,23 @@ function AuthCallbackContent() {
         return;
       }
 
-      const tokenParam = searchParams.get("access_token");
-      const refreshTokenParam = searchParams.get("refresh_token");
-      if (tokenParam) {
-        localStorage.setItem("token", tokenParam);
-        if (refreshTokenParam) localStorage.setItem("refresh_token", refreshTokenParam);
-        router.push("/dashboard");
+      if (!loginCode) {
+        setError("No sign-in code received");
+        setTimeout(() => router.push("/auth/login"), 3000);
         return;
       }
 
-      if (!code) {
-        setError("No authorization code received");
-        setTimeout(() => router.push("/login"), 3000);
+      // The sign-in must have started in this browser tab (prevents login CSRF)
+      const expectedState = sessionStorage.getItem("oauth_state");
+      sessionStorage.removeItem("oauth_state");
+      if (!state || !expectedState || state !== expectedState) {
+        setError("This sign-in link did not start here. Please try again.");
+        setTimeout(() => router.push("/auth/login"), 3000);
         return;
       }
 
       try {
-        const result = await api.oauthCallback(provider, code, state || undefined);
+        const result = await api.oauthExchange(loginCode);
         localStorage.setItem("token", result.access_token);
         if (result.refresh_token) localStorage.setItem("refresh_token", result.refresh_token);
         router.push("/dashboard");

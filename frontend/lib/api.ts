@@ -5,6 +5,22 @@ export function token(): string | null {
   return localStorage.getItem("token");
 }
 
+/** Authorization header for raw fetch() calls outside `req`. */
+export function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const t = token();
+  return t ? { ...extra, Authorization: `Bearer ${t}` } : { ...extra };
+}
+
+/** Session expired or missing: clear it and send the user to the login page. */
+export function handleUnauthorized(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem("token");
+  if (!window.location.pathname.startsWith("/auth")) {
+    const next = encodeURIComponent(window.location.pathname + window.location.search);
+    window.location.href = `/auth/login?next=${next}`;
+  }
+}
+
 async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const headers = new Headers(opts.headers);
   const t = token();
@@ -12,6 +28,7 @@ async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
   if (t) headers.set("Authorization", `Bearer ${t}`);
   if (opts.body) headers.set("Content-Type", "application/json");
   const res = await fetch(`${API_URL}${path}`, { ...opts, headers });
+  if (res.status === 401) handleUnauthorized();
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `HTTP ${res.status}`);
@@ -26,9 +43,12 @@ export const api = {
   me: () => req("/api/auth/me"),
   updateProfile: (b: any) => req("/api/auth/profile", { method: "PATCH", body: JSON.stringify(b) }),
   sendMagicLink: (b: { email: string }) => req("/api/auth/magic-link", { method: "POST", body: JSON.stringify(b) }),
-  verifyMagicLink: (token: string) => req<{ access_token: string; refresh_token: string }>(`/api/auth/magic-link/verify?token=${token}`),
-  oauthConnect: (provider: string) => req<{ url: string; dev_mode?: boolean }>(`/api/auth/oauth/${provider}/connect`),
-  oauthCallback: (provider: string, code: string, state?: string) => req<{ access_token: string; refresh_token: string }>(`/api/auth/oauth/${provider}/callback?code=${code}${state ? `&state=${state}` : ""}`),
+  verifyMagicLink: (token: string) => req<{ access_token: string; refresh_token: string }>("/api/auth/magic-link/verify", { method: "POST", body: JSON.stringify({ token }) }),
+  oauthConnect: (provider: string) => req<{ url: string; state: string }>(`/api/auth/oauth/${provider}/connect`),
+  // One-time code from the OAuth redirect -> tokens (tokens never travel in URLs)
+  oauthExchange: (loginCode: string) => req<{ access_token: string; refresh_token: string }>("/api/auth/oauth/exchange", { method: "POST", body: JSON.stringify({ login_code: loginCode }) }),
+  // Google access token from @react-oauth/google; the backend verifies it with Google
+  googleLogin: (accessToken: string) => req<{ access_token: string; refresh_token: string }>("/api/auth/google/token", { method: "POST", body: JSON.stringify({ access_token: accessToken }) }),
   // agents
   listAgents: () => req<any[]>("/api/agents"),
   createAgent: (b: any) => req("/api/agents", { method: "POST", body: JSON.stringify(b) }),
@@ -45,7 +65,7 @@ export const api = {
   // chat (SSE)
   chat: (b: any) => fetch(`${API_URL}/api/tasks/chat/stream`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token()}` },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(b),
   }),
   // conversations
@@ -69,6 +89,6 @@ export const api = {
   ws: (taskId: string) => {
     const proto = API_URL.startsWith("https") ? "wss" : "ws";
     const base = API_URL.replace(/^https?/, proto);
-    return new WebSocket(`${base}/api/ws/tasks/${taskId}?token=${token()}`);
+    return new WebSocket(`${base}/ws/tasks/${taskId}?token=${token()}`);
   },
 };

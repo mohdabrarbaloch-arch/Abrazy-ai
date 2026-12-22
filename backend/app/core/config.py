@@ -42,6 +42,15 @@ class Settings(BaseSettings):
 
     # --- Rate limiting ---
     RATE_LIMIT_PER_MINUTE: int = 60
+    # Trust X-Forwarded-For from the hosting proxy (Render, Fly, Vercel). Only enable behind a proxy.
+    TRUST_PROXY_HEADERS: bool = False
+
+    # --- Email (magic links) ---
+    RESEND_API_KEY: str | None = None
+    EMAIL_FROM: str = "Abrazy AI <login@abrazy.ai>"
+    # Development only: return the magic link in the API response instead of emailing it.
+    # Ignored unless ENVIRONMENT is "development" or "test".
+    MAGIC_LINK_DEBUG: bool = False
 
     # --- LLM providers (Ollama is default / local, no key required) ---
     LLM_PROVIDER: str = "ollama"  # ollama | openai | anthropic | groq | gemini
@@ -94,6 +103,24 @@ class Settings(BaseSettings):
             LLM_PROVIDER=os.getenv("LLM_PROVIDER", "ollama"),
             CORS_ORIGINS=[o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()],
         )
+
+
+_DEFAULT_SECRET = "change-me-in-production-please"
+_LOCAL_ENVIRONMENTS = {"development", "test", "local"}
+
+
+def is_local_env(s: "Settings") -> bool:
+    return s.ENVIRONMENT.lower() in _LOCAL_ENVIRONMENTS
+
+
+def check_security_settings(s: "Settings") -> list[str]:
+    """Return problems that make the config unsafe outside local development."""
+    problems = []
+    if s.SECRET_KEY == _DEFAULT_SECRET or len(s.SECRET_KEY) < 32:
+        problems.append("SECRET_KEY must be set to a random value of at least 32 characters")
+    if s.MAGIC_LINK_DEBUG:
+        problems.append("MAGIC_LINK_DEBUG must be false")
+    return problems
 
 
 @lru_cache

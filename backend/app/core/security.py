@@ -54,6 +54,35 @@ def decode_token(token: str) -> dict:
     return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
 
 
+# --- Short-lived signed values (OAuth state) ---
+def create_signed_value(purpose: str, data: dict, minutes: int = 10) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {**data, "type": purpose, "nonce": secrets.token_urlsafe(16), "iat": now,
+               "exp": now + timedelta(minutes=minutes)}
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def read_signed_value(token: str, purpose: str) -> dict:
+    """Decode and check purpose; raises ValueError when invalid or expired."""
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+    except jwt.PyJWTError as e:
+        raise ValueError("invalid signed value") from e
+    if payload.get("type") != purpose:
+        raise ValueError("wrong purpose")
+    return payload
+
+
+# --- Single-use random secrets (magic links, login codes): store only the hash ---
+def new_secret_token() -> tuple[str, str]:
+    raw = secrets.token_urlsafe(32)
+    return raw, hashlib.sha256(raw.encode()).hexdigest()
+
+
+def hash_secret_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 # --- API keys (public prefix + sha256 secret) ---
 def generate_api_key() -> tuple[str, str]:
     """Returns (prefix, full_key). Store only the hash of full_key."""

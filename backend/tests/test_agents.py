@@ -11,11 +11,13 @@ def test_get_adapter_ollama_default():
     assert get_adapter().provider == "ollama"
 
 
-def test_get_adapter_openai_requires_key(monkeypatch):
-    monkeypatch.setattr(settings, "OPENAI_API_KEY", None)
-    settings.LLM_PROVIDER = "openai"
-    with pytest.raises(RuntimeError):
-        get_adapter("openai")
+def test_get_adapter_openai_without_key_falls_back_to_ollama(monkeypatch):
+    """Without a usable key the router degrades to the local-first Ollama adapter."""
+    for name in ("OPENAI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.setattr(settings, name, None)
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "openai")
+    adapter = get_adapter("openai")
+    assert adapter.__class__.__name__ == "OllamaAdapter"
 
 
 def test_tool_registry_has_core_tools():

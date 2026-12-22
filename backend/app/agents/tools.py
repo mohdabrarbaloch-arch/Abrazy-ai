@@ -182,8 +182,15 @@ class ImageGenTool(Tool):
         if not prompt:
             return json.dumps({"ok": False, "error": "Prompt cannot be empty"}, ensure_ascii=False)
 
-        width = args.get("width") or 1024
-        height = args.get("height") or 1024
+        def _dim(v) -> int:
+            try:
+                return max(64, min(2048, int(v)))
+            except (TypeError, ValueError):
+                return 1024
+
+        width = _dim(args.get("width") or 1024)
+        height = _dim(args.get("height") or 1024)
+        prompt = prompt[:1000]
         seed = random.randint(10000, 999999)
         encoded_prompt = urllib.parse.quote(prompt)
 
@@ -228,6 +235,15 @@ class ReadUrlTool(Tool):
         if not url.startswith("http://") and not url.startswith("https://"):
             url = f"https://{url}"
 
+        # SSRF guard: refuse private, loopback, link-local and metadata addresses before any fetch
+        # (also before sending the URL to the Jina reader, so internal URLs never leave the server).
+        from app.agents.safe_fetch import BlockedURL, check_url, fetch_public
+
+        try:
+            await check_url(url)
+        except BlockedURL as e:
+            return json.dumps({"ok": False, "url": url, "error": f"URL not allowed: {e}"}, ensure_ascii=False)
+
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,text/plain",
@@ -237,24 +253,23 @@ class ReadUrlTool(Tool):
         # 1. Primary: Jina Reader (r.jina.ai)
         try:
             jina_url = f"https://r.jina.ai/{url}"
-            async with httpx.AsyncClient(timeout=14.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=14.0, follow_redirects=False) as client:
                 resp = await client.get(jina_url, headers=headers)
                 if resp.status_code == 200 and len(resp.text.strip()) > 40:
-                    content_text = resp.text.strip()
+                    content_text = resp.text.strip()[:200_000]
         except Exception as e:
             logger.warning("Jina Reader call failed, falling back to direct fetch: %s", e)
 
         # 2. Fallback: Direct HTTP GET and clean HTML
         if not content_text:
             try:
-                async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
-                    resp = await client.get(url, headers=headers)
-                    if resp.status_code == 200:
-                        raw_html = resp.text
-                        cleaned = re.sub(r"<(script|style).*?</\1>", " ", raw_html, flags=re.DOTALL | re.IGNORECASE)
-                        cleaned = re.sub(r"<[^>]+>", " ", cleaned)
-                        cleaned = re.sub(r"\s+", " ", cleaned).strip()
-                        content_text = cleaned
+                resp = await fetch_public(url, headers=headers)
+                if resp.status_code == 200:
+                    raw_html = resp.text
+                    cleaned = re.sub(r"<(script|style).*?</\1>", " ", raw_html, flags=re.DOTALL | re.IGNORECASE)
+                    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+                    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+                    content_text = cleaned
             except Exception as e:
                 return json.dumps({
                     "ok": False,
