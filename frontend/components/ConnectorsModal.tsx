@@ -40,7 +40,7 @@ export default function ConnectorsModal({ isOpen, onClose }: ConnectorsModalProp
   const [authMethod, setAuthMethod] = useState<"sandbox" | "apikey" | "oauth">("sandbox");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [baseUrlInput, setBaseUrlInput] = useState("https://api.supabase.com");
-  const [accountEmailInput, setAccountEmailInput] = useState("mohdabrarbaloch@gmail.com");
+  const [accountEmailInput, setAccountEmailInput] = useState("");
   const [connectingProvider, setConnectingProvider] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
 
@@ -158,7 +158,7 @@ export default function ConnectorsModal({ isOpen, onClose }: ConnectorsModalProp
       const res = await directConnectProvider(providerId, {
         baseUrl: options?.baseUrl || baseUrlInput,
         apiKey: options?.apiKey || (authMethod === "sandbox" ? "sandbox_live_token" : apiKeyInput),
-        accountEmail: accountEmailInput || "mohdabrarbaloch@gmail.com",
+        accountEmail: accountEmailInput || undefined,
       });
 
       if (!res.success && res.error) {
